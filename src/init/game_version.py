@@ -141,6 +141,7 @@ async def _refresh_export_data(label: str) -> None:
     避免「翻译还没更新，武器名先查不到」的中间态。
     """
     from ..service import (
+        ArbitrationService,
         NightWaveService,
         NodesService,
         RelicsService,
@@ -156,6 +157,9 @@ async def _refresh_export_data(label: str) -> None:
         ("电波任务", NightWaveService.sync_data),
         ("武器", WeaponsService.sync_data),
         ("遗物", RelicsService.sync_data),
+        # 仲裁数据源不是官方导出文件，但同样只在游戏版本更新/本地缓存全部
+        # 过期时才联网（见 ArbitrationService 模块注释），顺带挂在这条链路上
+        ("仲裁数据", ArbitrationService.reload),
     ]
 
     failed: list[str] = []

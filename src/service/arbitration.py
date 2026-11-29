@@ -4,8 +4,14 @@
 
 - 数据源：``https://browse.wf/arbys.txt``，逐行 ``unix秒,节点ID``。
 - 缓存：内存快照 + 插件数据目录下的 ``arbys.txt``；消费路径只读本地文件，不触网。
-- 窗口：仅保留 ``expiry > now`` 且 ``activation < now + 30d`` 的条目；快照超过
-  1 小时后重新解析本地文件，让 30 天窗口随时间前滚。
+- 窗口：仅保留 ``expiry > now`` 且 ``activation < now + 30d`` 的条目。
+- 触发远程刷新的时机只有两个：① 游戏版本更新（由 ``game_version.on_build_label``
+  触发，见 ``_refresh_export_data`` 的 stages）；② 本地缓存全部过期（每小时清理
+  循环发现窗口内已无数据）。除此之外一律只读本地缓存，不做基于固定周期的轮询
+  请求——数据源本身是 30 天的滚动排期表，时效很长，没必要频繁拉取。
+- 每小时清理循环：仲裁按小时轮换，每小时重新解析一次本地文件，把已过期的行
+  物理移除、只保留未过期的；清理后如果窗口内一条数据都不剩，视为"全部过期"，
+  立即触发一次远程刷新。
 - 前瞻列表：按 ``arbitration_tier`` 表分级，仅保留 S/A/B，最多 10 条。
 """
 from __future__ import annotations
@@ -31,7 +37,7 @@ ARBITRATION_URL = "https://browse.wf/arbys.txt"
 """仲裁原始数据地址（browse.wf 官方导出，纯文本逐行 ``unix秒,节点ID``）。"""
 
 ARBITRATION_DURATION = 3600
-"""单场仲裁时长（秒，官方排期间隔恒为 3600）。"""
+"""单场仲裁时长（秒，官方排期间隔恒为 3600，即每小时轮换一次）。"""
 
 ARBITRATION_WINDOW = 30 * 24 * 3600
 """前瞻窗口：activation 距今 30 天内。"""
@@ -45,23 +51,13 @@ _FETCH_RETRY_COUNT = 2
 _FETCH_TIMEOUT = ClientTimeout(total=8)
 """单次拉取超时。browse.wf 在国内直连常超时，15s×3 会让启动尾部拖到 45s+。"""
 
-_STARTUP_REFRESH_DELAY = 60.0
-"""有本地缓存时，延迟多久再后台刷新（秒），避免启动瞬间抢带宽。"""
-
-_REMOTE_REFRESH_INTERVAL = 12 * 3600.0
-"""arbys.txt 远程刷新间隔（秒）。
-
-文件覆盖的是 30 天滚动窗口（实测 721 条 / 约 1 MB），排期变化很慢，
-半天拉一次足够；需要立刻更新用 ``/更新仲裁``。
+_CLEANUP_INTERVAL = 3600.0
+"""本地缓存清理周期（秒）。与仲裁每小时轮换的节奏对齐：每小时把已过期的行从
+本地文件物理移除，只留未过期的；清理后窗口内若一条数据都不剩，判定为"全部
+过期"，立即触发一次远程刷新——这是除游戏版本更新外唯一的联网时机。
+同时也是内存快照的新鲜度窗口（见 ``_load``），两者用同一个值，语义上是统一的
+"一次仲裁轮换周期"。
 """
-
-def _format_age(seconds: float) -> str:
-    """把缓存年龄格式化成人类可读文本。"""
-    if seconds < 3600:
-        return f"{seconds / 60:.0f} 分钟"
-    if seconds < 86400:
-        return f"{seconds / 3600:.1f} 小时"
-    return f"{seconds / 86400:.1f} 天"
 
 
 class ArbitrationService:
@@ -69,16 +65,10 @@ class ArbitrationService:
 
     _data: list[Arbitration] = []
     _scanned_at: float = 0.0
-    _rescan_interval: float = 3600.0
-    """内存快照重新解析本地文件的间隔（秒）。
-
-    只涉及本地文件解析（约 1 MB 文本），不触网，与远程刷新间隔
-    ``_REMOTE_REFRESH_INTERVAL`` 是两件事。
-    """
     _state_lock: asyncio.Lock | None = None
     _reload_lock: asyncio.Lock | None = None
     _bootstrap_task: asyncio.Task | None = None
-    _refresh_task: asyncio.Task | None = None
+    _cleanup_task: asyncio.Task | None = None
 
     # ══════════════════════════════════════════════════════════════════
     # 生命周期 / Lifecycle
@@ -90,7 +80,9 @@ class ArbitrationService:
 
         Args:
             allow_network: 是否允许联网刷新。``never``/``offline`` 模式传 False，
-                此时只用本地缓存，不产生任何远程请求。
+                此时只用本地缓存，不产生任何远程请求，也不启动每小时清理循环
+                （清理循环触发的"全部过期"分支需要联网，不允许联网时启动它
+                没有意义）。
         """
         if cls._bootstrap_task and not cls._bootstrap_task.done():
             return
@@ -100,8 +92,8 @@ class ArbitrationService:
 
     @classmethod
     async def stop(cls) -> None:
-        """停止后台预热任务。"""
-        for attr in ("_bootstrap_task", "_refresh_task"):
+        """停止后台预热任务与每小时清理循环。"""
+        for attr in ("_bootstrap_task", "_cleanup_task"):
             task = getattr(cls, attr)
             setattr(cls, attr, None)
             if task and not task.done():
@@ -111,48 +103,27 @@ class ArbitrationService:
 
     @classmethod
     async def _bootstrap(cls, *, allow_network: bool = True) -> None:
-        """启动预热：本地缓存优先，缓存新鲜或不允许联网时完全不触网。
+        """启动预热：本地缓存优先，没有可用数据才联网拉取。
 
-        browse.wf 在国内直连经常超时，启动时强制联网会把"初始化完成"拖到 50 秒以上。
-        本地 ``arbys.txt`` 在 ``_REMOTE_REFRESH_INTERVAL``（12 小时）内视为新鲜，
-        直接用、不刷新；过期才在 ``_STARTUP_REFRESH_DELAY`` 秒后后台静默刷新。
+        不再按固定时间间隔判断缓存"新不新鲜"——数据源是 30 天滚动窗口的排期表，
+        时效很长，只要窗口内还有未过期条目就一直用本地缓存，不主动触网；
+        真正需要联网的时机交给游戏版本更新回调和每小时清理循环处理。
         """
-        cached = await cls._load()
-        if cached:
-            age = cls._cache_age_seconds()
-            fresh = age is not None and age < _REMOTE_REFRESH_INTERVAL
-            if not allow_network:
-                logger.info(
-                    f"仲裁数据使用本地缓存，共 {len(cached)} 条（当前模式不联网刷新）"
-                )
-            elif fresh:
-                remaining = max(
-                    _STARTUP_REFRESH_DELAY, _REMOTE_REFRESH_INTERVAL - age
-                )
-                logger.info(
-                    f"仲裁数据使用本地缓存，共 {len(cached)} 条"
-                    f"（缓存 {_format_age(age)}前刷新，"
-                    f"{_format_age(remaining)}后后台刷新）"
-                )
-                cls._schedule_background_refresh(remaining)
-            else:
-                logger.info(
-                    f"仲裁数据使用本地缓存，共 {len(cached)} 条；"
-                    f"{_STARTUP_REFRESH_DELAY:.0f} 秒后后台刷新"
-                )
-                cls._schedule_background_refresh()
-            await cls._sync_tiers_if_needed(allow_network)
-            return
-
-        if not allow_network:
+        entries = await cls._load()
+        if entries:
+            logger.info(f"仲裁数据使用本地缓存，共 {len(entries)} 条")
+        elif allow_network:
+            logger.info(
+                "本地没有可用的仲裁缓存（缺失或窗口内全部过期），立即请求远程数据"
+            )
+            await cls.reload()
+        else:
             logger.warning(
                 "没有可用的仲裁缓存，且当前模式禁止联网刷新，/仲裁 将无数据"
             )
-            return
 
-        result = await asyncio.gather(cls.reload(), return_exceptions=True)
-        if isinstance(result[0], BaseException):
-            logger.warning(f"仲裁初始化 arbitration 失败: {result[0]}")
+        if allow_network:
+            cls._start_cleanup_loop()
         await cls._sync_tiers_if_needed(allow_network)
 
     @classmethod
@@ -173,36 +144,41 @@ class ArbitrationService:
         logger.info("仲裁分级表为空，执行一次兜底同步")
         await asyncio.gather(cls.sync_tiers(), return_exceptions=True)
 
-    @classmethod
-    def _cache_age_seconds(cls) -> float | None:
-        """本地 arbys.txt 距上次成功拉取的秒数；文件缺失返回 None。"""
-        try:
-            return time.time() - cls._cache_path().stat().st_mtime
-        except OSError:
-            return None
+    # ══════════════════════════════════════════════════════════════════
+    # 每小时清理循环 / Hourly local-cache cleanup
+    # ══════════════════════════════════════════════════════════════════
 
     @classmethod
-    def _schedule_background_refresh(
-        cls, delay: float = _STARTUP_REFRESH_DELAY
-    ) -> None:
-        """延迟后台刷新；成功后再排下一次，保证长期运行时缓存不会一直陈旧。
-
-        原实现只在启动时排一次，进程连续运行超过 ``_REMOTE_REFRESH_INTERVAL``
-        后就再也不刷新了（本地文件重解析只能前滚窗口，拿不到新排期）。
-        """
-        if cls._refresh_task and not cls._refresh_task.done():
+    def _start_cleanup_loop(cls) -> None:
+        """启动每小时清理循环（可重入保护：重复调用不会创建僵尸任务）。"""
+        if cls._cleanup_task and not cls._cleanup_task.done():
             return
+        cls._cleanup_task = asyncio.create_task(cls._cleanup_loop())
 
-        async def _later() -> None:
-            await asyncio.sleep(delay)
-            ok = False
-            with contextlib.suppress(Exception):
-                ok = await cls.reload()
-            cls._refresh_task = None
-            if ok:
-                cls._schedule_background_refresh(_REMOTE_REFRESH_INTERVAL)
+    @classmethod
+    async def _cleanup_loop(cls) -> None:
+        """每小时清理一次本地缓存：移除过期行，窗口内全部过期则触发远程刷新。"""
+        while True:
+            await asyncio.sleep(_CLEANUP_INTERVAL)
+            try:
+                await cls._cleanup_once()
+            except Exception as exc:
+                logger.warning(f"仲裁本地缓存清理失败: {exc}")
 
-        cls._refresh_task = asyncio.create_task(_later())
+    @classmethod
+    async def _cleanup_once(cls) -> None:
+        """执行一次清理：重新解析本地文件 → 物理移除过期行 → 为空则触发 reload。"""
+        entries = await cls._read_local_file()
+        async with cls._get_state_lock():
+            cls._data = entries
+            cls._scanned_at = time.monotonic()
+
+        if entries:
+            await cls._rewrite_local_file(entries)
+            logger.info(f"仲裁本地缓存清理完成，剩余 {len(entries)} 条未过期")
+        else:
+            logger.info("仲裁本地缓存窗口内已无未过期数据，触发远程刷新")
+            await cls.reload()
 
     # ══════════════════════════════════════════════════════════════════
     # 远程拉取 + 本地缓存 / Fetch + local cache
@@ -210,7 +186,10 @@ class ArbitrationService:
 
     @classmethod
     async def reload(cls) -> bool:
-        """强制重拉 arbys.txt：拉取 → 覆写本地文件 → 刷新内存快照。
+        """强制重拉 arbys.txt：拉取 → 按窗口过滤 → 覆写本地文件 → 刷新内存快照。
+
+        本地文件只保留过滤后的窗口内数据（而非远程返回的原始全量文本），
+        避免本地缓存随时间无限膨胀（远程源本身会不断累积历史数据）。
 
         Returns:
             True 表示刷新成功。
@@ -227,7 +206,7 @@ class ArbitrationService:
                 return False
 
             try:
-                await cls._write_local_file(raw)
+                await cls._rewrite_local_file(entries)
             except OSError as exc:
                 logger.warning(f"arbys.txt 写入本地失败: {exc}")
                 return False
@@ -295,11 +274,11 @@ class ArbitrationService:
 
     @classmethod
     async def _load(cls) -> list[Arbitration]:
-        """读取快照：内存 → 本地文件 → 空列表，全程不触网。"""
+        """读取快照：内存（一次清理周期内有效）→ 本地文件 → 空列表，全程不触网。"""
         async with cls._get_state_lock():
             fresh = (
                 cls._data
-                and time.monotonic() - cls._scanned_at < cls._rescan_interval
+                and time.monotonic() - cls._scanned_at < _CLEANUP_INTERVAL
             )
             if fresh:
                 return cls._data
@@ -313,7 +292,7 @@ class ArbitrationService:
 
             cls._scanned_at = time.monotonic()
             if not cls._data:
-                logger.warning("没有可用的仲裁数据（本地文件缺失或超出窗口）")
+                logger.warning("没有可用的仲裁数据（本地文件缺失或窗口内全部过期）")
             return cls._data
 
     @classmethod
@@ -328,6 +307,12 @@ class ArbitrationService:
             logger.warning(f"读取 {path} 失败: {exc}")
             return []
         return cls.parse_arbys(raw)
+
+    @classmethod
+    async def _rewrite_local_file(cls, entries: list[Arbitration]) -> None:
+        """把过滤后的条目重新序列化并原子写入本地文件（物理瘦身，去掉过期行）。"""
+        lines = "\n".join(f"{entry.activation},{entry.node_key}" for entry in entries)
+        await cls._write_local_file(f"{lines}\n" if lines else "")
 
     @classmethod
     async def _write_local_file(cls, raw: str) -> None:
@@ -346,9 +331,6 @@ class ArbitrationService:
     def _cache_path() -> Path:
         """本地缓存路径（插件数据目录下 arbys.txt）。"""
         return Path(get_public_data_path()) / "arbys.txt"
-
-
-
 
     # ══════════════════════════════════════════════════════════════════
     # 查询 / Queries
