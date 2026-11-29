@@ -48,6 +48,7 @@ from .syndicate_mission import SyndicateMission
 from .vallis_cycle import VallisCycle
 from .void_storms import VoidStorms
 from .void_trader import VoidTrader
+from .weekly_vault_bonus_rewards import WeeklyVaultBonusRewards
 from .zariman_cycle import ZarimanCycle
 
 
@@ -75,7 +76,7 @@ class WorldState(BaseModelWithAlias):
     construction_projects: list[ConstructionProjects] = Field(default_factory=list, alias="ConstructionProjects")
     # 每日特惠 / Daily Deals
     daily_deals: list[DailyDeals] = Field(default_factory=list, alias="DailyDeals")
-    # 下降 / Descents
+    # 沉沦之地 / Descents
     descents: list[Descent] = Field(default_factory=list, alias="Descents")
     # 双衍王境奖励 / Duviri Endless XP Choices
     endless_xp_choices: list[EndlessXpChoices] = Field(default_factory=list, alias="EndlessXpChoices")
@@ -87,9 +88,10 @@ class WorldState(BaseModelWithAlias):
     experiment_recommended: list[ExperimentRecommended] = Field(default_factory=list, alias="ExperimentRecommended")
     # 精选氏族 / Featured Guilds
     featured_guilds: list[FeaturedGuilds] = Field(default_factory=list, alias="FeaturedGuilds")
-    # 闪购 / Flash Sales
+    # 限时促销 / Flash Sales（商城限时调价配置，非独立玩法，详见 flash_sale.py）
     flash_sales: list[FlashSale] = Field(default_factory=list, alias="FlashSales")
-    # SKU 促销 / SKU Sales
+    # SKU 促销 / SKU Sales —— 推测为特定平台商店（主机/手游应用商店）SKU 级别的促销配置，
+    # 没有查到对应 wiki 机制说明；当前真实响应里是空数组，暂未见过有数据的样本。
     sku_sales: list[dict[str, object]] = Field(default_factory=list, alias="SkuSales")
     # 强制登出版本号 / Force Logout Version
     force_logout_version: int | None = Field(default=None, alias="ForceLogoutVersion")
@@ -109,7 +111,8 @@ class WorldState(BaseModelWithAlias):
     library_info: LibraryInfo | None = Field(default=None, alias="LibraryInfo")
     # 执刑官猎杀 / Lite Sorties (Archon Hunt)
     lite_sorties: list[LiteSortie] = Field(default_factory=list, alias="LiteSorties")
-    # 手机版本 / Mobile Version
+    # 手机版本 / Mobile Version —— Warframe Mobile（手游版）当前客户端版本号字符串，
+    # 真实数据样本如 "5.3.8.0"，纯版本号，不是玩法机制。
     mobile_version: str | None = Field(default=None, alias="MobileVersion")
     # 节点覆盖 / Node Overrides
     node_overrides: list[NodeOverride] = Field(default_factory=list, alias="NodeOverrides")
@@ -151,6 +154,10 @@ class WorldState(BaseModelWithAlias):
     twitch_promos: list[dict[str, object]] = Field(default_factory=list, alias="TwitchPromos")
     # 持续敌人 / Persistent Enemies
     persistent_enemies: list[dict[str, object]] = Field(default_factory=list, alias="PersistentEnemies")
+    # 氏族金库周常加成奖励 / Clan Weekly Initiatives Vault Bonus Rewards
+    weekly_vault_bonus_rewards: list[WeeklyVaultBonusRewards] = Field(
+        default_factory=list, alias="WeeklyVaultBonusRewards"
+    )
 
     # === 计算属性 / Computed cycle properties ===
 

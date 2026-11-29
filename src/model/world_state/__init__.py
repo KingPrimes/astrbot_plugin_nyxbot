@@ -51,6 +51,7 @@ from .vallis_cycle import VallisCycle
 from .variant import Variant
 from .void_storms import VoidStorms
 from .void_trader import VoidTrader
+from .weekly_vault_bonus_rewards import WeeklyVaultBonusRewards
 from .world_state import WorldState
 from .zariman_cycle import ZarimanCycle
 
@@ -115,6 +116,7 @@ __all__ = [
     "SteelPathOffering",
     "SteelPathReward",
     "VoidStorms",
+    "WeeklyVaultBonusRewards",
     # 顶层模型 / Top-level Model
     "WorldState",
 ]

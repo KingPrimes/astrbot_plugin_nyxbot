@@ -1,7 +1,12 @@
 """
-InGameMarket Model / 游戏内商城模型
+InGameMarket Model / 游戏内商城首页模型
 
-对应 Java: InGameMarket.java
+对应游戏机制: 游戏内商城（Market）首页的分类货架展示配置——每个
+CategoryName 对应商城主页的一个货架分区，Items 是该分区展示的商品
+路径列表。真实数据佐证：当前真实响应里出现过 NEW_PLAYER（新手推荐）
+/SALE（促销）/NEW（新品）/COMMUNITY（社区）/POPULAR（热门）/
+TENNOGEN（创意工坊皮肤）/HEIRLOOM（传家宝）/WISH_LIST（心愿单）/
+PREMIUM_BUNDLES（超值礼包）这几个分区，和枚举定义一致。
 不继承 BastWorldState，包含 LandingPage（嵌套类）、Category（嵌套类）、CategoryName（枚举）。
 
 CategoryName 枚举成员: NEW_PLAYER, NEW, COMMUNITY, HEIRLOOM, TENNOGEN, SALE,
