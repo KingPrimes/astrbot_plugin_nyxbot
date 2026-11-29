@@ -276,7 +276,17 @@ class WorldStateService:
     def _calc_min_expiry(cls, ws: WorldState) -> int:
         """计算所有子模型中最小的 expiry 时间戳（毫秒）。
 
-        遍历所有含 expiry 字段的子模型列表，取最小值。
+        遍历所有含 ``expiry`` 字段且仍在参与世界状态刷新判断的子模型列表，
+        取最小值。``flash_sales`` 不在其中：``FlashSale`` 用 ``start_date``/
+        ``end_date`` 表示生效区间、没有 ``expiry`` 字段，历史上曾被错放进这
+        里，``hasattr`` 判断恒为假，从未真正生效，这次一并移除，不再保留
+        这行死代码。``conquests``/``descents``/``endless_xp_schedule`` 是之
+        前审查发现的遗漏——真实数据里这三类经常带非空 ``expiry``，此前完
+        全没有参与过计算；``events``/``featured_guilds``/``node_overrides``/
+        ``known_calendar_seasons``/``season_info`` 目前多数时候是 ``None``
+        或周期很长、不太会成为最小值，但同样有 ``expiry`` 字段，为了计算
+        口径完整这次一并补上。``season_info`` 是单个对象而非列表，单独包
+        一层再并入。
         无有效 expiry 时返回当前时间 + 5 分钟。
         """
         min_expiry = float("inf")
@@ -290,10 +300,18 @@ class WorldStateService:
             ws.daily_deals,
             ws.lite_sorties,
             ws.goals,
-            ws.flash_sales,
             ws.prime_vault_traders,
             ws.void_storms,
+            ws.conquests,
+            ws.descents,
+            ws.endless_xp_schedule,
+            ws.events,
+            ws.featured_guilds,
+            ws.node_overrides,
+            ws.known_calendar_seasons,
         ]
+        if ws.season_info is not None:
+            sources.append([ws.season_info])
         for model_list in sources:
             for m in model_list:
                 if hasattr(m, "expiry") and m.expiry is not None:
