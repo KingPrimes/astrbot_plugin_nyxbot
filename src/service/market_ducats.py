@@ -12,6 +12,7 @@ from ..api.api import WF_MARKET_DUCATS
 from ..model.market import DucatItem, Ducats
 from ..model.orders_items import OrdersItems
 from ..util import async_cached, fetch_json, market_cache
+from ..util.query_diagnostics import report_query_issue
 
 
 class MarketDucatsService:
@@ -32,14 +33,20 @@ class MarketDucatsService:
             )
         except Exception:
             logger.warning("获取 Ducats 数据失败")
+            report_query_issue("ducats_unavailable", "Warframe.Market 杜卡德行情请求失败。")
             return None
 
-        if not resp:
+        payload = resp.get("payload") if isinstance(resp, dict) and not resp.get("error") else None
+        if not isinstance(payload, dict) or not any(k in payload for k in ("previous_day", "previous_hour")):
+            report_query_issue("ducats_unavailable", "Warframe.Market 未返回有效的杜卡德行情。")
             return None
+        if "previous_day" not in payload or "previous_hour" not in payload:
+            report_query_issue("ducats_partial", "杜卡德日榜或小时榜缺失，仅返回已有榜单。", partial=True)
         try:
             return Ducats(**resp)
         except Exception as e:
             logger.warning(f"解析 Ducats 数据失败: {e}")
+            report_query_issue("invalid_ducats", "Warframe.Market 杜卡德行情格式无法解析。")
             return None
 
     @classmethod

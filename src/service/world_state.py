@@ -37,6 +37,9 @@ from ..model.world_state import (
     DuvalierCycle,
     EarthCycle,
     EndlessXpCategory,
+    Event,
+    FlashSale,
+    InGameMarket,
     Invasion,
     KnownCalendarSeasons,
     LiteSortie,
@@ -55,6 +58,7 @@ from ..model.world_state import (
 from ..service.state_translation import StateTranslationService
 from ..util import fetch_json
 from ..util.data_path import get_public_data_path
+from ..util.query_diagnostics import report_query_issue
 from ..util.string_utils import get_last_three_segments, split_camel_case
 from ..wenum.fissure_type import FissureTypeEnum
 
@@ -270,7 +274,10 @@ class WorldStateService:
             缓存的 WorldState 对象，未初始化返回 None。
         """
         await init_ready()
-        return cls._cache.get("ws")
+        ws = cls._cache.get("ws")
+        if ws is None:
+            report_query_issue("world_state_unavailable", "没有可用的世界状态快照，请稍后查询或检查离线配置。")
+        return ws
 
     # ══════════════════════════════════════════════════════════════════
     # TTL 计算
@@ -381,20 +388,10 @@ class WorldStateService:
         if not paths:
             return {}
 
-        # 提取 suffix 用于匹配
-        suffix_map: dict[str, str] = {}
-        for p in paths:
-            seg = get_last_three_segments(p)
-            if seg:
-                suffix_map[seg] = p
-
-        # 批量 suffix 匹配
-        translated = await StateTranslationService.batch_translate_by_suffix(
-            set(suffix_map.keys())
-        )
-
-        # 映射回原始路径
-        return {suffix_map[k]: v for k, v in translated.items()}
+        # 商城和导出路径可以共享后缀 / Multiple store/export paths can share a suffix.
+        suffixes = {path: key for path in paths if (key := get_last_three_segments(path))}
+        translated = await StateTranslationService.batch_translate_by_suffix(set(suffixes.values()))
+        return {path: translated[key] for path, key in suffixes.items() if key in translated}
 
     # ══════════════════════════════════════════════════════════════════
     # get_alerts() — 警报 → list[Alert]
@@ -1307,6 +1304,37 @@ class WorldStateService:
         if ws is None:
             return []
         return list(ws.twitch_promos)
+
+    @classmethod
+    async def get_news(cls) -> list[Event]:
+        """按发布日期倒序读取公告 / Read announcements, newest first."""
+        ws = await cls._get_cached()
+        return sorted(ws.events, key=lambda e: e.date.time_millis if e.date else 0, reverse=True) if ws else []
+
+    @classmethod
+    async def get_flash_sales(cls) -> list[FlashSale]:
+        """读取生效中的商城规则并翻译商品 / Translate items in active market rules."""
+        ws = await cls._get_cached()
+        if ws is None:
+            return []
+        now = int(time.time() * 1000)
+        active = [
+            sale for sale in ws.flash_sales
+            if (sale.start_date is None or sale.start_date.time_millis <= now)
+            and (sale.end_date is None or now < sale.end_date.time_millis)
+        ]
+        names = await cls._batch_translate_items({s.type_name for s in active if s.type_name})
+        return [s.model_copy(update={"type_name": names.get(s.type_name, s.type_name)}) for s in active]
+
+    @classmethod
+    async def get_market_home(cls) -> list[InGameMarket.Category]:
+        """读取首页货架并翻译商品 / Translate items on the market landing page."""
+        ws = await cls._get_cached()
+        if not ws or not ws.in_game_market or not ws.in_game_market.landing_page:
+            return []
+        categories = ws.in_game_market.landing_page.categories
+        names = await cls._batch_translate_items({item for category in categories for item in category.items})
+        return [c.model_copy(update={"items": [names.get(item, item) for item in c.items]}) for c in categories]
 
     # ══════════════════════════════════════════════════════════════════
     # 星图节点查询（保留原有方法）

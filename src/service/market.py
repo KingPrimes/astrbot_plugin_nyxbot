@@ -25,6 +25,7 @@ from ..model.market import (
     MarketLichSister,
     MarketLichSisterPayload,
 )
+from ..util.query_diagnostics import report_query_issue
 from .smart_match import Candidates, Hit, Source, resolve
 from .whisper import lich_whisper
 
@@ -200,10 +201,13 @@ class MarketService:
             resp = await MarketClient.search_auctions(**kwargs)
         except Exception:
             logger.exception(f"Market API 查询失败: {log_keyword}")
+            report_query_issue("auctions_unavailable", "Warframe.Market 拍卖请求失败，无法确认当前挂单。")
             return None
-        if not resp:
+        payload = resp.get("payload") if isinstance(resp, dict) and not resp.get("error") else None
+        if not isinstance(payload, dict) or not isinstance(payload.get("auctions"), list):
+            report_query_issue("auctions_unavailable", "Warframe.Market 未返回有效的拍卖列表。")
             return None
-        return resp.get("payload", {}).get("auctions", [])
+        return payload["auctions"]
 
     # ══════════════════════════════════════════════════════════════════
     # 缓存

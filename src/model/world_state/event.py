@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from .base import BastWorldState, DateField
+from .base import BaseModelWithAlias, BastWorldState, DateField
 from .message import Message
 
 
@@ -18,7 +18,14 @@ class Event(BastWorldState):
     对应 Java: Event extends BastWorldState
     """
 
+    class Link(BaseModelWithAlias):
+        """本地化公告链接 / Localized announcement link."""
+
+        language_code: str = Field(default="", alias="LanguageCode")
+        link: str = Field(default="", alias="Link")
+
     messages: list[Message] = Field(default_factory=list, alias="Messages")
+    links: list[Link] = Field(default_factory=list, alias="Links")
     prop: str | None = Field(default=None, alias="Prop")
     icon: str | None = Field(default=None, alias="Icon")
     priority: bool | None = Field(default=None, alias="Priority")

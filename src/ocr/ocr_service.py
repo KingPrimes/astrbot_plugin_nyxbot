@@ -208,12 +208,20 @@ class OcrService:
 
         async with lock:
             # 等锁期间 worker 可能已经挂了，进来后再确认一次
+            if proc is not self._proc or not self._ready:
+                raise OcrUnavailableError("OCR worker 已更换，请重试")
             if proc.returncode is not None:
                 self._mark_failed(f"OCR 子进程已退出（returncode={proc.returncode}）")
                 raise OcrUnavailableError(self._last_error)
 
-            await self._send(proc, {"cmd": "recognize", "img_png": payload})
-            frame = await self._read_frame(proc, _RECOGNIZE_TIMEOUT)
+            try:
+                await self._send(proc, {"cmd": "recognize", "img_png": payload})
+                frame = await self._read_frame(proc, _RECOGNIZE_TIMEOUT)
+            except asyncio.CancelledError:
+                # 丢弃可能遗留半帧的管道 / Never reuse a pipe with an abandoned response.
+                self._ready = False
+                self._kill_worker(proc)
+                raise
 
         if frame is None:
             self._mark_failed("OCR 子进程无响应或已崩溃")
@@ -295,7 +303,11 @@ class OcrService:
             ) from e
 
         self._proc = proc
-        frame = await self._read_frame(proc, _READY_TIMEOUT)
+        try:
+            frame = await self._read_frame(proc, _READY_TIMEOUT)
+        except asyncio.CancelledError:
+            self._kill_worker(proc)
+            raise
         if frame is None:
             await self.close()
             raise OcrUnavailableError("OCR 子进程启动超时或提前退出")

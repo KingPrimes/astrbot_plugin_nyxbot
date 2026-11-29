@@ -20,6 +20,7 @@ from .src.service import (
     ArbitrationService,
     WorldStateService,
 )
+from .src.service.tool_jobs import ToolJobs
 from .src.render.theme import apply_plugin_config
 from .src.util.log_filter import install_reload_noise_filter
 from .src.util.search_index import shutdown as search_index_shutdown
@@ -35,6 +36,7 @@ class NyxBotPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self._config = config
+        self.tool_jobs = ToolJobs(context)
         self._init_task: asyncio.Task | None = None
         self._disable_task: asyncio.Task | None = None
         # 卡片主题：配置在构造时就要生效，否则首张卡片会用到默认暗色
@@ -153,6 +155,7 @@ class NyxBotPlugin(Star):
 
     async def terminate(self):
         """Plugin termination / 插件销毁"""
+        await self.tool_jobs.close()
         # 取消后台初始化任务（若还在运行）
         if self._init_task and not self._init_task.done():
             self._init_task.cancel()
@@ -186,4 +189,4 @@ class NyxBotPlugin(Star):
 
 
 # 导入 commands 包以触发所有指令 Handler 的注册
-from .src import commands  # noqa: E402, F401
+from .src import commands, llm_tools  # noqa: E402, F401

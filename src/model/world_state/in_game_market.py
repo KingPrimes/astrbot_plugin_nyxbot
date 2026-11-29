@@ -14,14 +14,14 @@ WISH_LIST, PREMIUM_BUNDLES, POPULAR, SEASONAL
 """
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import Field
 
 from .base import BaseModelWithAlias
 
 
-class CategoryName(Enum):
+class CategoryName(StrEnum):
     """商城分类枚举 / Market Category Enum
 
     对应 Java: InGameMarket.CategoryName
@@ -38,16 +38,6 @@ class CategoryName(Enum):
     SEASONAL = "SEASONAL"
     QUICK_BUY = "QUICK_BUY"
 
-    @classmethod
-    def _missing_(cls, value):
-        """未知分类名回退到 POPULAR。"""
-        if isinstance(value, str):
-            try:
-                return cls[value]
-            except KeyError:
-                pass
-        return cls.POPULAR
-
 
 class InGameMarket(BaseModelWithAlias):
     """游戏内商城 / In-Game Market
@@ -60,7 +50,8 @@ class InGameMarket(BaseModelWithAlias):
 
         Java: InGameMarket.Category
         """
-        category_name: CategoryName | None = Field(default=None, alias="CategoryName")
+        # 新货架保留原标识 / Preserve new shelf IDs until the enum includes them.
+        category_name: CategoryName | str | None = Field(default=None, alias="CategoryName", union_mode="left_to_right")
         name: str | None = Field(default=None, alias="Name")
         icon: str | None = Field(default=None, alias="Icon")
         add_to_menu: bool | None = Field(default=None, alias="AddToMenu")

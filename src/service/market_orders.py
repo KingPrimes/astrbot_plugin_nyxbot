@@ -16,6 +16,7 @@ from ..api.market import Platform
 from ..model.market import MarketUser, Orders, OrderWithUser
 from ..model.market_result import MarketResult
 from ..model.orders_items import OrdersItems
+from ..util.query_diagnostics import report_query_issue
 from .smart_match import Candidates, Hit, Source, resolve
 from .whisper import order_whisper
 
@@ -80,13 +81,18 @@ class MarketOrdersService:
         try:
             plat = cls._to_api_platform(platform_str)
             set_resp = await MarketClient.fetch_items_set(slug, platform=plat)
-            if set_resp:
+            if isinstance(set_resp, dict) and isinstance(set_resp.get("data"), dict) and not set_resp.get("error"):
                 for i in set_resp.get("data", {}).get("items", []):
                     if i.get("id") == item_id:
                         await cls._backfill_item_details(item_id, i)
                         return i.get("reqMasteryRank"), i.get("tradingTax")
+            else:
+                report_query_issue(
+                    "item_details_unavailable", "物品详情接口未返回有效数据，段位和税费仅供参考。", partial=True,
+                )
         except Exception:
             logger.warning(f"获取物品详情失败: {slug}")
+            report_query_issue("item_details_unavailable", "物品详情查询失败，段位和税费仅供参考。", partial=True)
         return None, None
 
     @classmethod
@@ -133,12 +139,14 @@ class MarketOrdersService:
             orders_resp = await MarketClient.fetch_items_orders(slug, platform=plat)
         except Exception:
             logger.exception(f"获取订单列表失败: {slug}")
+            report_query_issue("orders_unavailable", "Warframe.Market 订单请求失败，当前价格未知。")
             return []
 
-        if not orders_resp:
+        raw_orders = orders_resp.get("data") if isinstance(orders_resp, dict) and not orders_resp.get("error") else None
+        if not isinstance(raw_orders, list):
+            report_query_issue("orders_unavailable", "Warframe.Market 未返回有效订单列表，当前价格未知。")
             return []
 
-        raw_orders = orders_resp.get("data", [])
         if not raw_orders:
             return []
 

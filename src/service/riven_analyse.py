@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import re
 import time
@@ -35,6 +36,7 @@ from astrbot.api import logger
 
 from ..model.export.weapons import ProductCategory, Weapons
 from ..ocr.ocr_service import OcrService
+from ..util.query_diagnostics import report_query_issue
 from ..util.search_index import fuzzy_pinyin
 from .riven_base import (
     DISPOSITION,
@@ -723,6 +725,7 @@ class RivenAnalyseService:
             texts = await ocr.recognize_text_only(image)
         except Exception as e:
             logger.error(f"OCR 识别失败: {e}")
+            report_query_issue("ocr_failed", "紫卡 OCR 引擎未能完成识别，请重试或检查 OCR 服务。")
             return RivenAnalyseOutcome(status=AnalyseStatus.OCR_FAILED)
         logger.debug(
             "OCR 耗时 %.2fs, 识别到 %d 行文本",
@@ -750,7 +753,7 @@ class RivenAnalyseService:
         candidates = [
             cls._apply_char_replace(name) for name in parsed.weapon_candidates
         ]
-        match = _match_weapon_name(candidates, await _weapon_match_index())
+        match = await asyncio.to_thread(_match_weapon_name, candidates, await _weapon_match_index())
         logger.debug(
             "武器匹配耗时 %.2fs, 候选=%s, 命中阶段=%s, 匹配到 %d 把",
             time.perf_counter() - weapon_t0,

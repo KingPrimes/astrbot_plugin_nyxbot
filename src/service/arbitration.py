@@ -31,6 +31,7 @@ from ..model.arbitration import Arbitration, ArbitrationView
 from ..model.arbitration_tier import ArbitrationTier
 from ..model.export.nodes import Nodes
 from ..util import fetch_text, get_plugin_version, get_public_data_path
+from ..util.query_diagnostics import report_query_issue
 from ..wenum.faction import FactionEnum
 
 ARBITRATION_URL = "https://browse.wf/arbys.txt"
@@ -302,9 +303,11 @@ class ArbitrationService:
         try:
             raw = await asyncio.to_thread(path.read_text, encoding="utf-8")
         except FileNotFoundError:
+            report_query_issue("arbitration_unavailable", "本地仲裁排期尚未同步。")
             return []
         except (OSError, UnicodeError) as exc:
             logger.warning(f"读取 {path} 失败: {exc}")
+            report_query_issue("arbitration_unavailable", "本地仲裁排期读取失败。")
             return []
         return cls.parse_arbys(raw)
 
@@ -385,6 +388,7 @@ class ArbitrationService:
             node_map = {node.uniqueName: node for node in nodes}
         except Exception as exc:
             logger.warning(f"查询仲裁节点失败，回退节点 ID: {exc}")
+            report_query_issue("arbitration_nodes_unavailable", "仲裁节点翻译不可用，返回原始节点 ID。", partial=True)
 
         tiers = await cls._load_tiers(node_keys)
         views: list[ArbitrationView] = []
@@ -426,6 +430,9 @@ class ArbitrationService:
             ).values_list("key", "tier")
         except Exception as exc:
             logger.warning(f"查询仲裁分级失败，按 F 处理: {exc}")
+            report_query_issue(
+                "arbitration_tiers_unavailable", "无法查询仲裁分级，推荐结果或评级可能不完整。", partial=True,
+            )
             return {}
         return {key: cls.normalize_tier(tier) for key, tier in rows}
 

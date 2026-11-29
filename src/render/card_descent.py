@@ -77,6 +77,14 @@ _NOTES: tuple[str, ...] = (
 _POOL_COLUMNS = 5
 
 
+def descent_rewards() -> dict[str, object]:
+    """提供与卡片相同的奖励说明 / Share the card's reward tables with text consumers."""
+    return {
+        "普通": dict(_NORMAL_ROWS), "普通赋能奖池": _NORMAL_AURA_POOL,
+        "钢铁之路": dict(_STEEL_ROWS), "钢铁奖池": _STEEL_AURA_POOL, "说明": _NOTES,
+    }
+
+
 def _chunk_pool(pool: tuple[str, ...], columns: int = _POOL_COLUMNS) -> list[str]:
     """把奖池名字按固定列数拼接成若干行文本（顿号分隔）。"""
     return [
