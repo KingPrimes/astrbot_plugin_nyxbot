@@ -86,6 +86,7 @@ _SECTIONS: tuple[tuple[str, tuple[_EntrySpec, ...]], ...] = (
             _EntrySpec("九重天裂隙", "查看虚空风暴（九重天）"),
             _EntrySpec("入侵", "查看当前入侵"),
             _EntrySpec("奸商", "查看虚空商人"),
+            _EntrySpec("火星集市", "查看瓦奇娅火星集市"),
             _EntrySpec("钢铁", "查看钢铁之路"),
             _EntrySpec("仲裁", "查看仲裁任务"),
             _EntrySpec("仲裁表", "查看有价值的未来仲裁"),
@@ -94,6 +95,9 @@ _SECTIONS: tuple[tuple[str, tuple[_EntrySpec, ...]], ...] = (
             _EntrySpec("每日特惠", "查看达尔沃每日特惠"),
             _EntrySpec("轮换", "查看双衍王境周期"),
             _EntrySpec("电波", "查看午夜电波"),
+            _EntrySpec("科研", "查看深层科研与时光科研"),
+            _EntrySpec("沉沦之地", "查看沉沦之地奖励一览"),
+            _EntrySpec("氏族金库", "查看氏族金库周常加成奖励"),
         ),
     ),
     (

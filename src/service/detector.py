@@ -103,3 +103,15 @@ class InvasionsChangeDetector(BaseChangeDetector):
     async def fetch_current(self) -> dict[str, Any]:
         invasions = await WorldStateService.get_invasions()
         return {"invasions": invasions}
+
+
+class TwitchPromoChangeDetector(BaseChangeDetector):
+    """Twitch Drops 推广活动变更检测器。
+
+    twitch_promos 字段结构未知（历史上多次请求均为空数组，没有拿到过
+    非空样本），这里只做"有没有新内容"的通用检测，不解析具体字段。
+    """
+
+    async def fetch_current(self) -> dict[str, Any]:
+        promos = await WorldStateService.get_twitch_promos()
+        return {"twitch_promos": promos}

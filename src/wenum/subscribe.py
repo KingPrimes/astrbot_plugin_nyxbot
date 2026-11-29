@@ -18,6 +18,7 @@ class SubscribeEnums(StrEnum):
     STEEL_PATH = ("STEEL_PATH", "钢铁之路", "steel_path")
     DUVIRI = ("DUVIRI", "双衍王境", "duviri")
     CYCLE = ("CYCLE", "轮换", "cycle")
+    TWITCH = ("TWITCH", "Twitch推广", "twitch")
 
     def __new__(cls, value: str, cn_name: str, en_name: str):
         obj = str.__new__(cls, value)

@@ -19,8 +19,10 @@ def register_all() -> None:
         wf_alerts,  # noqa: F401
         wf_arbitration,  # noqa: F401
         wf_calendar_seasons,  # noqa: F401
+        wf_conquest,  # noqa: F401
         wf_cycle,  # noqa: F401
         wf_daily_deals,  # noqa: F401
+        wf_descent,  # noqa: F401
         wf_duviri,  # noqa: F401
         wf_fissures,  # noqa: F401
         wf_help,  # noqa: F401
@@ -30,6 +32,7 @@ def register_all() -> None:
         wf_market_lich_sister,  # noqa: F401
         wf_market_orders,  # noqa: F401
         wf_market_riven,  # noqa: F401
+        wf_prime_vault_trader,  # noqa: F401
         wf_relics,  # noqa: F401
         wf_riven_analyse,  # noqa: F401
         wf_riven_market,  # noqa: F401
@@ -38,6 +41,7 @@ def register_all() -> None:
         wf_steel_path,  # noqa: F401
         wf_syndicate,  # noqa: F401
         wf_void_trader,  # noqa: F401
+        wf_weekly_vault_bonus,  # noqa: F401
         wf_whisper,  # noqa: F401
     )
 

@@ -31,13 +31,16 @@ from ..model.world_state import (
     Alert,
     CambionCycle,
     CetusCycle,
+    Conquest,
     DailyDeals,
+    Descent,
     DuvalierCycle,
     EarthCycle,
     EndlessXpCategory,
     Invasion,
     KnownCalendarSeasons,
     LiteSortie,
+    PrimeVaultTrader,
     SeasonInfo,
     Sortie,
     SteelPathOffering,
@@ -45,6 +48,7 @@ from ..model.world_state import (
     VallisCycle,
     VoidStorms,
     VoidTrader,
+    WeeklyVaultBonusRewards,
     WorldState,
     ZarimanCycle,
 )
@@ -694,6 +698,48 @@ class WorldStateService:
         return vt
 
     # ══════════════════════════════════════════════════════════════════
+    # get_prime_vault_trader() — 瓦奇娅火星集市 → PrimeVaultTrader | None
+    # ══════════════════════════════════════════════════════════════════
+
+    @classmethod
+    async def get_prime_vault_trader(cls) -> PrimeVaultTrader | None:
+        """获取瓦奇娅火星集市数据（翻译节点 + manifest 物品名，修改模型字段就地）。
+
+        与虚空商人（VoidTrader）是两个独立字段/NPC：瓦奇娅卖的是金色复兴
+        （Prime Resurgence）限定打包商品，用 PrimePrice（瓦奇娅代币）计价，
+        manifest 是本期限定、evergreen_manifest 是常驻清单。
+
+        Returns:
+            PrimeVaultTrader 模型（node 已翻译，manifest/evergreen_manifest
+            各 item_type 已翻译），若无数据返回 None。
+        """
+        ws = await cls._get_cached()
+        if ws is None:
+            return None
+
+        if not ws.prime_vault_traders:
+            return None
+
+        pvt = ws.prime_vault_traders[0]
+
+        # 翻译节点名 → 覆盖 node 字段
+        if pvt.node:
+            pvt.node = await cls._translate_node(pvt.node)
+
+        # 收集并翻译 manifest + evergreen_manifest 物品（合并一次批量查询）
+        manifest_paths: set[str] = set()
+        for m_item in (*pvt.manifest, *pvt.evergreen_manifest):
+            if m_item.item_type:
+                manifest_paths.add(m_item.item_type)
+        item_translations = await cls._batch_translate_items(manifest_paths)
+
+        for m_item in (*pvt.manifest, *pvt.evergreen_manifest):
+            if m_item.item_type:
+                m_item.item_type = item_translations.get(m_item.item_type, m_item.item_type)
+
+        return pvt
+
+    # ══════════════════════════════════════════════════════════════════
     # get_daily_deals() — 每日特惠 → list[DailyDeals]
     # ══════════════════════════════════════════════════════════════════
 
@@ -1150,6 +1196,117 @@ class WorldStateService:
                         evt.reward = _strip_markup(translations[evt.reward])
                     if evt.upgrade in translations:
                         evt.upgrade = translations[evt.upgrade]
+
+    # ══════════════════════════════════════════════════════════════════
+    # get_weekly_vault_bonus_rewards() — 氏族金库周常加成 → list[...]
+    # ══════════════════════════════════════════════════════════════════
+
+    @classmethod
+    async def get_weekly_vault_bonus_rewards(cls) -> list[WeeklyVaultBonusRewards]:
+        """获取氏族金库周常加成奖励（Clan Weekly Initiatives）。
+
+        翻译 bonus_region（加成星球）与 rewards[].reward（奖励物品）；
+        查不到译名时保留原始路径，卡片负责兜底展示（取路径最后一段）。
+
+        Returns:
+            WeeklyVaultBonusRewards 模型列表（通常 0~2 条），无数据返回空列表。
+        """
+        ws = await cls._get_cached()
+        if ws is None:
+            return []
+
+        entries = ws.weekly_vault_bonus_rewards
+        if not entries:
+            return entries
+
+        region_paths = {e.bonus_region for e in entries if e.bonus_region}
+        reward_paths = {r.reward for e in entries for r in e.rewards if r.reward}
+        region_translations = await cls._batch_translate_items(region_paths)
+        reward_translations = await cls._batch_translate_items(reward_paths)
+
+        for e in entries:
+            if e.bonus_region:
+                e.bonus_region = region_translations.get(e.bonus_region, e.bonus_region)
+            for r in e.rewards:
+                if r.reward:
+                    r.reward = reward_translations.get(r.reward, r.reward)
+
+        return entries
+
+    # ══════════════════════════════════════════════════════════════════
+    # get_descent() — 沉沦之地 → Descent | None
+    # ══════════════════════════════════════════════════════════════════
+
+    @classmethod
+    async def get_descent(cls) -> Descent | None:
+        """获取沉沦之地（The Descendia）当前/下一轮排期。
+
+        只用于展示剩余时间：优先返回正在进行的一轮
+        （``activation <= now < expiry``），没有进行中的则返回最早的
+        未来一轮。不翻译/展开 challenges 细节——21 层的具体挑战内容
+        用的是游戏内部专属枚举代码（DT_ 前缀），没有可靠的完整中文
+        译名来源；卡片展示的是固定奖励对照表（见 card_descent.py），
+        不逐层展示挑战内容。
+
+        Returns:
+            Descent 模型，无数据返回 None。
+        """
+        ws = await cls._get_cached()
+        if ws is None or not ws.descents:
+            return None
+
+        now = int(time.time() * 1000)
+        active = [
+            d for d in ws.descents
+            if d.activation and d.expiry
+            and d.activation.time_millis <= now < d.expiry.time_millis
+        ]
+        if active:
+            return min(active, key=lambda d: d.expiry.time_millis)
+
+        upcoming = [d for d in ws.descents if d.activation]
+        return min(upcoming, key=lambda d: d.activation.time_millis) if upcoming else None
+
+    # ══════════════════════════════════════════════════════════════════
+    # get_conquests() — 科研（深层/时光） → list[Conquest]
+    # ══════════════════════════════════════════════════════════════════
+
+    @classmethod
+    async def get_conquests(cls) -> list[Conquest]:
+        """获取当前科研（深层科研 + 时光科研）排期。
+
+        不做翻译：missionType/faction/deviation/risks 都是游戏内部专属
+        枚举代码，没有可靠的完整中文译名来源，卡片按原始代码展示。
+
+        Returns:
+            Conquest 模型列表（通常 0~2 条，type 字段区分
+            CT_LAB=深层科研 / CT_HEX=时光科研），无数据返回空列表。
+        """
+        ws = await cls._get_cached()
+        if ws is None:
+            return []
+        return list(ws.conquests)
+
+    # ══════════════════════════════════════════════════════════════════
+    # get_twitch_promos() — Twitch Drops 推广 → list[dict]
+    # ══════════════════════════════════════════════════════════════════
+
+    @classmethod
+    async def get_twitch_promos(cls) -> list[dict]:
+        """获取 Twitch Drops 推广活动原始数据。
+
+        字段结构未知——历史上多次请求均为空数组，没有拿到过非空样本，
+        这里不做任何翻译/解析，原样返回 dict 列表，只供
+        ``TwitchPromoChangeDetector`` 判断"有没有新内容"用，暂不提供
+        查询指令（没有可验证的展示格式）。
+
+        Returns:
+            原始 dict 列表，无数据返回空列表。
+        """
+        ws = await cls._get_cached()
+        if ws is None:
+            return []
+        return list(ws.twitch_promos)
 
     # ══════════════════════════════════════════════════════════════════
     # 星图节点查询（保留原有方法）

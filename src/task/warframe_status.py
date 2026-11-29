@@ -72,6 +72,7 @@ class WarframeStatusTask:
             AlertsChangeDetector,
             FissuresChangeDetector,
             InvasionsChangeDetector,
+            TwitchPromoChangeDetector,
         )
         from ..service.notification import NotificationService
 
@@ -80,6 +81,7 @@ class WarframeStatusTask:
             ("alerts", AlertsChangeDetector()),
             ("fissures", FissuresChangeDetector()),
             ("invasions", InvasionsChangeDetector()),
+            ("twitch_promos", TwitchPromoChangeDetector()),
         ]
 
         for mission_type, detector in detectors:
