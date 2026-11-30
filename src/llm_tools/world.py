@@ -28,6 +28,7 @@ from ..render.card_syndicate import render_syndicate_card
 from ..render.card_void_trader import render_void_trader_card
 from ..render.card_weekly_vault_bonus import render_weekly_vault_bonus_card
 from ..service.arbitration import ArbitrationService
+from ..service.tool_jobs import ToolResult
 from ..service.world_state import WorldStateService as WS
 from ..util.query_diagnostics import report_query_issue
 from ..wenum.fissure_type import FissureTypeEnum
@@ -35,14 +36,16 @@ from ..wenum.world_state.syndicate import SyndicateEnum
 from .common import command_tool, result
 
 
-async def _send_card(event: AstrMessageEvent, render_func: Any, data: object, description: str) -> str:
-    """渲染卡片图片发给用户，返回简短确认给 LLM。"""
-    if data is None or (isinstance(data, list) and not data):
+async def _card_result(
+    event: AstrMessageEvent, render_func: Any, data: object, description: str, *, allow_empty: bool = False,
+) -> str | ToolResult:
+    """渲染待投递卡片，保留给 LLM 的发送确认 / Render cards and prepare the model's confirmation."""
+    if not allow_empty and (data is None or (isinstance(data, list) and not data)):
         return f"暂无{description}数据。"
     chain = await CardRenderer.render_card_to_chain_result(render_func, data)
-    await event.send(event.chain_result(chain))
     count = len(data) if isinstance(data, list) else 1
-    return f"已将{description}卡片图片发送给用户（共 {count} 条），详情以图片为准。"
+    text = f"已将{description}卡片图片发送给用户（共 {count} 条），详情以图片为准。"
+    return ToolResult(text, (event.chain_result(chain),))
 
 
 def _register_card_query(
@@ -55,13 +58,13 @@ def _register_card_query(
     pick: Callable | None = None,
 ) -> None:
     """每条卡片查询生成一个独立 LLM 工具，渲染图片后以简短确认告知模型。"""
-    async def query(self: object, event: AstrMessageEvent) -> str:
+    async def query(self: object, event: AstrMessageEvent) -> str | ToolResult:
         data = await fetch()
         if pick is not None:
             if not data:
                 return f"暂无{description}数据。"
             data = pick(data)
-        return await _send_card(event, render_func, data, description)
+        return await _card_result(event, render_func, data, description)
 
     query.__name__ = name
     query.__doc__ = f"Warframe {description}（以卡片图片形式发送给用户，工具返回发送确认）"
@@ -89,109 +92,84 @@ for _name, _command, _description, _fetch, _render, _pick in _CARD_QUERIES:
     _register_card_query(_name, _command, _description, _fetch, _render, pick=_pick)
 
 
-async def _send_bounty_card(event: AstrMessageEvent, syndicate: SyndicateEnum, name: str) -> str:
-    """赏金工具公共路径：拿原始 SyndicateMission 渲染发图。"""
+async def _bounty_card(event: AstrMessageEvent, syndicate: SyndicateEnum, name: str) -> str | ToolResult:
+    """渲染赏金任务卡片 / Render a syndicate bounty card."""
     mission = await WS.get_syndicate_mission(syndicate)
-    if mission is None:
-        return f"暂无{name}赏金数据。"
-    chain = await CardRenderer.render_card_to_chain_result(render_syndicate_card, mission)
-    await event.send(event.chain_result(chain))
-    return f"已将{name}赏金卡片图片发送给用户，详情以图片为准。"
+    return await _card_result(event, render_syndicate_card, mission, f"{name}赏金")
 
 
 @command_tool("wf_syndicate_cetus")
-async def cetus_bounties(self: object, event: AstrMessageEvent) -> str:
+async def cetus_bounties(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 希图斯（Cetus）赏金任务，以卡片图片形式发送给用户。"""
-    return await _send_bounty_card(event, SyndicateEnum.CetusSyndicate, "希图斯")
+    return await _bounty_card(event, SyndicateEnum.CetusSyndicate, "希图斯")
 
 
 @command_tool("wf_syndicate_entrati")
-async def entrati_bounties(self: object, event: AstrMessageEvent) -> str:
+async def entrati_bounties(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 英择谛（Entrati）赏金任务，以卡片图片形式发送给用户。"""
-    return await _send_bounty_card(event, SyndicateEnum.EntratiSyndicate, "英择谛")
+    return await _bounty_card(event, SyndicateEnum.EntratiSyndicate, "英择谛")
 
 
 @command_tool("wf_syndicate_solaris")
-async def solaris_bounties(self: object, event: AstrMessageEvent) -> str:
+async def solaris_bounties(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 索拉里斯（Solaris United）赏金任务，以卡片图片形式发送给用户。"""
-    return await _send_bounty_card(event, SyndicateEnum.SolarisSyndicate, "索拉里斯")
+    return await _bounty_card(event, SyndicateEnum.SolarisSyndicate, "索拉里斯")
 
 
 @command_tool("wf_arbitration")
-async def arbitration(self: object, event: AstrMessageEvent) -> str:
+async def arbitration(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 当前仲裁，以卡片图片形式发送给用户。"""
     entry = await ArbitrationService.get_arbitration()
     if entry is None:
         return "暂无当前仲裁数据。"
     views = await ArbitrationService.to_views([entry])
-    chain = await CardRenderer.render_card_to_chain_result(render_arbitration_card, views[0])
-    await event.send(event.chain_result(chain))
-    return "已将当前仲裁卡片图片发送给用户，详情以图片为准。"
+    return await _card_result(event, render_arbitration_card, views[0], "当前仲裁")
 
 
 @command_tool("wf_arbitration_table")
-async def arbitration_schedule(self: object, event: AstrMessageEvent) -> str:
+async def arbitration_schedule(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 推荐的未来仲裁与评级（S/A/B），以卡片图片形式发送给用户。"""
     views = await ArbitrationService.to_views(await ArbitrationService.get_arbitration_list())
-    if not views:
-        return "暂无仲裁排期数据。"
-    chain = await CardRenderer.render_card_to_chain_result(render_arbitration_list_card, views)
-    await event.send(event.chain_result(chain))
-    return f"已将仲裁排期卡片图片发送给用户（共 {len(views)} 条），详情以图片为准。"
+    return await _card_result(event, render_arbitration_list_card, views, "仲裁排期")
 
 
 @command_tool("wf_weekly_vault_bonus")
-async def clan_vault(self: object, event: AstrMessageEvent) -> str:
+async def clan_vault(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 氏族金库加成地区与分档奖励，以卡片图片形式发送给用户。"""
     entries = await WS.get_weekly_vault_bonus_rewards()
     if not entries:
         return "暂无氏族金库数据。"
-    for entry in entries:
-        chain = await CardRenderer.render_card_to_chain_result(render_weekly_vault_bonus_card, entry)
-        await event.send(event.chain_result(chain))
-    return f"已将氏族金库卡片图片发送给用户（共 {len(entries)} 张），详情以图片为准。"
+    cards = [event.chain_result(await CardRenderer.render_card_to_chain_result(render_weekly_vault_bonus_card, entry))
+             for entry in entries]
+    return ToolResult(f"已将氏族金库卡片图片发送给用户（共 {len(entries)} 张），详情以图片为准。", tuple(cards))
 
 
 @command_tool("wf_void_trader")
-async def void_trader(self: object, event: AstrMessageEvent) -> str:
+async def void_trader(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 虚空商人（奸商）的位置、排期与商品，以卡片图片形式发送给用户。"""
     trader = await WS.get_void_trader()
-    if not trader:
-        return "暂无虚空商人数据。"
-    chain = await CardRenderer.render_card_to_chain_result(render_void_trader_card, trader)
-    await event.send(event.chain_result(chain))
-    return "已将虚空商人卡片图片发送给用户，详情以图片为准。"
+    return await _card_result(event, render_void_trader_card, trader, "虚空商人")
 
 
 @command_tool("wf_prime_vault_trader")
-async def varzia(self: object, event: AstrMessageEvent) -> str:
+async def varzia(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 火星集市瓦奇娅的限定和常驻商品，以卡片图片形式发送给用户。"""
     trader = await WS.get_prime_vault_trader()
-    if not trader:
-        return "暂无火星集市数据。"
-    chain = await CardRenderer.render_card_to_chain_result(render_prime_vault_trader_card, trader)
-    await event.send(event.chain_result(chain))
-    return "已将火星集市卡片图片发送给用户，详情以图片为准。"
+    return await _card_result(event, render_prime_vault_trader_card, trader, "火星集市")
 
 
 @command_tool("wf_calendar_1999")
-async def calendar(self: object, event: AstrMessageEvent) -> str:
+async def calendar(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 1999 日历的月、日、挑战和奖励，以卡片图片形式发送给用户。"""
     seasons = await WS.get_known_calendar_seasons()
-    if not seasons:
-        return "暂无 1999 日历数据。"
-    chain = await CardRenderer.render_card_to_chain_result(render_calendar_seasons_card, seasons)
-    await event.send(event.chain_result(chain))
-    return "已将 1999 日历卡片图片发送给用户，详情以图片为准。"
+    return await _card_result(event, render_calendar_seasons_card, seasons, "1999 日历")
 
 
 @command_tool("wf_descent")
-async def descendia(self: object, event: AstrMessageEvent) -> str:
+async def descendia(self: object, event: AstrMessageEvent) -> str | ToolResult:
     """查询 Warframe 沉沦之地排期、楼层奖励和奖池，以卡片图片形式发送给用户。"""
     descent = await WS.get_descent()
-    chain = await CardRenderer.render_card_to_chain_result(render_descent_card, descent)
-    await event.send(event.chain_result(chain))
-    return "已将沉沦之地卡片图片发送给用户，详情以图片为准。"
+    return await _card_result(event, render_descent_card, descent, "沉沦之地", allow_empty=True)
 
 
 @command_tool("wf_cycle")

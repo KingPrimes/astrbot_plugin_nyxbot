@@ -122,6 +122,10 @@ async def whisper(self: object, event: AstrMessageEvent, index: int) -> str:
     Args:
         index (int): 当前发起人上次价格查询中的私聊序号，从 1 开始。
     """
+    if isinstance(index, float) and index.is_integer():
+        index = int(index)
+    if type(index) is not int or index < 1:
+        return "私聊序号必须是从 1 开始的整数。"
     return whisper_service.reply_for(event.unified_msg_origin, str(event.get_sender_id() or ""), str(index))
 
 

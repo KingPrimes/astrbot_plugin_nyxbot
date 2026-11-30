@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from functools import partial, wraps
-from inspect import signature
+from inspect import Parameter, signature
 from typing import TYPE_CHECKING, Any
 
 import orjson
@@ -12,16 +12,18 @@ from pydantic import BaseModel
 
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star
+from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.star_handler import star_handlers_registry
 
 from ...registry import MAIN_MODULE, _patch_module, command_prefix
 from ..init import init_ready
 from ..model.world_state.base import DateField
+from ..service.tool_jobs import ToolResult
 
 if TYPE_CHECKING:
     from ...main import NyxBotPlugin
 
-type ToolHandler = Callable[..., Awaitable[str]]
+type ToolHandler = Callable[..., Awaitable[str | ToolResult]]
 
 
 def command_tool(handler: str) -> Callable[[ToolHandler], ToolHandler]:
@@ -51,7 +53,7 @@ def tool(func: ToolHandler, *, command_handler: str | None = None) -> ToolHandle
 
     @wraps(func)
     async def ready(plugin: NyxBotPlugin, event: AstrMessageEvent, *args: Any, **kwargs: Any) -> str:
-        async def query() -> str:
+        async def query() -> str | ToolResult:
             if command_handler and (error := _command_error(plugin, event, command_handler)):
                 return result({"tool": name, "status": "error", "code": "command_unavailable", "message": error})
             await init_ready()
@@ -64,7 +66,19 @@ def tool(func: ToolHandler, *, command_handler: str | None = None) -> ToolHandle
         arguments = {k: v for k, v in bound.arguments.items() if k not in ("self", "event")}
         return await plugin.tool_jobs.run(event, name, query, arguments)
 
-    return filter.llm_tool(name=name)(_patch_module(ready))
+    registered = filter.llm_tool(name=name)(_patch_module(ready))
+    # 补齐宿主装饰器生成的 schema / Complete the schema built by the host decorator.
+    registered_tool = llm_tools.get_func(name)
+    assert registered_tool is not None
+    schema = registered_tool.parameters
+    properties = schema["properties"]
+    required = [key for key in properties if parameters.parameters[key].default is Parameter.empty]
+    if required:
+        schema["required"] = required
+    for key, prop in properties.items():
+        if parameters.parameters[key].annotation in (int, "int"):
+            prop["type"] = "integer"
+    return registered
 
 
 def _json_value(value: object) -> object:
