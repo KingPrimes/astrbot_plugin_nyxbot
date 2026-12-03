@@ -8,7 +8,6 @@
    bridge 上下文里的 locale 选择；该语言没有文案文件时回退英文。
    ============================================================================ */
 
-const PAGE_SIZE = 20;
 const FALLBACK_LOCALE = "en";
 const REQUEST_TIMEOUT = 15000;
 
@@ -69,6 +68,10 @@ const state = {
   models: [],
   model: null,
   page: 1,
+  pageSize: 20,
+  quickModels: ["alias", "warframes", "relics", "orders_items"],
+  visibleColumns: new Map(),
+  detailId: null,
   total: 0,
   rows: [],
   query: "",
@@ -78,8 +81,8 @@ const state = {
   pendingDelete: null,
   pendingConfirm: null,
   showPager: false,
-  // 侧栏分组折叠：默认全部收起；搜索时全展开，searchClosed 记被手动收起的
-  openGroups: new Set(),
+  // 默认展开分组，直接进入模型 / Expand groups for direct model access.
+  openGroups: new Set(CATEGORY_ORDER),
   searchClosed: new Set(),
   // 加载期间到达的新查询意图（CodeRabbit R4：结束后补发）
   pendingLoad: false,
@@ -235,6 +238,13 @@ const el = {
   confirmHint: $("confirm-hint"),
   confirmDelete: $("confirm-delete"),
   toast: $("toast"),
+  quickAccess: $("quick-access"),
+  quickModels: $("quick-models"),
+  tableTools: $("table-tools"),
+  resultRange: $("result-range"),
+  columnPicker: $("column-picker"),
+  columnOptions: $("column-options"),
+  detailOverlay: $("detail-overlay"),
 };
 
 /* ---------------------------------------------------------------- 工具 */
@@ -284,7 +294,7 @@ function clearNotice() {
 
 /* ---------------------------------------------------------------- Bridge */
 function getBridge() {
-  return window.AstrBotPluginPage || window.AstrBotPluginView || null;
+  return window.AstrBotPluginView || null;
 }
 
 /** SDK 注入时机不确定（独立视图晚于脚本、内嵌视图是 shim），惰性等待。 */
@@ -311,6 +321,7 @@ async function apiGet(endpoint, params = {}) {
   if (!bridge || typeof bridge.apiGet !== "function") {
     throw new Error(t("errors.no_bridge"));
   }
+  await withTimeout(bridge.ready());
   return withTimeout(bridge.apiGet(endpoint, params));
 }
 
@@ -319,6 +330,7 @@ async function apiPost(endpoint, body = {}) {
   if (!bridge || typeof bridge.apiPost !== "function") {
     throw new Error(t("errors.no_bridge"));
   }
+  await withTimeout(bridge.ready());
   return withTimeout(bridge.apiPost(endpoint, body));
 }
 
@@ -341,6 +353,8 @@ function updateChrome() {
   const isSettings = state.view === "settings";
 
   el.searchbar.hidden = isSettings;
+  el.quickAccess.hidden = isSettings;
+  el.tableTools.hidden = isSettings;
   el.table.hidden = isSettings;
   el.settingsArea.hidden = !isSettings;
   el.pagination.hidden = isSettings || !state.showPager;
@@ -357,6 +371,7 @@ function updateChrome() {
   el.modelList.querySelectorAll("[data-group]").forEach((node) => {
     node.dataset.active = String(node.dataset.group === activeGroup);
   });
+  renderQuickAccess();
 
   if (isSettings) {
     el.crumbRoot.textContent = t("settings.crumb");
@@ -369,12 +384,14 @@ function updateChrome() {
     el.crumbRoot.textContent = t("crumb.root");
     el.crumbModel.textContent = state.model ? modelLabel(state.model) : "—";
     el.modelTitle.textContent = state.model ? modelLabel(state.model) : t("toolbar.select_model");
+    if (!state.loading && state.rows.length) updateDataSummary();
   }
 }
 
 function setView(view) {
   if (state.view === view) return;
   state.view = view;
+  el.columnPicker.open = false;
   updateChrome();
   if (view !== "settings") return;
   // 每次进入都按 state 重绘：丢弃修改后再次进入时不会残留旧输入
@@ -416,9 +433,13 @@ function focusables(scope) {
   ).filter((node) => node.offsetParent !== null);
 }
 
+function modalOverlay(kind) {
+  return kind === "confirm" ? el.confirmOverlay : kind === "detail" ? el.detailOverlay : el.modalOverlay;
+}
+
 function openModal(kind) {
   lastFocus = document.activeElement;
-  const overlay = kind === "confirm" ? el.confirmOverlay : el.modalOverlay;
+  const overlay = modalOverlay(kind);
   overlay.hidden = false;
   const dialog = overlay.querySelector(".dialog");
   const inputs = focusables(dialog).filter(
@@ -431,14 +452,17 @@ function openModal(kind) {
   (preferred || fallback)?.focus();
 }
 
-function closeModal(kind) {
-  const overlay = kind === "confirm" ? el.confirmOverlay : el.modalOverlay;
+function closeModal(kind, force = false) {
+  if (state.busy && !force) return;
+  const overlay = modalOverlay(kind);
   if (overlay.hidden) return;
   overlay.hidden = true;
   if (kind === "confirm") {
     state.pendingConfirm = null;
-  } else {
+  } else if (kind === "modal") {
     state.editing = null;
+  } else {
+    state.detailId = null;
   }
   if (lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
   lastFocus = null;
@@ -447,15 +471,18 @@ function closeModal(kind) {
 function handleDialogKeys(event) {
   const overlay = !el.confirmOverlay.hidden
     ? el.confirmOverlay
-    : (!el.modalOverlay.hidden ? el.modalOverlay : null);
+    : (!el.modalOverlay.hidden ? el.modalOverlay : !el.detailOverlay.hidden ? el.detailOverlay : null);
 
   if (!overlay) {
-    if (event.key === "Escape") closeSidebar();
+    if (event.key === "Escape") {
+      el.columnPicker.open = false;
+      closeSidebar();
+    }
     return;
   }
   if (event.key === "Escape") {
     event.preventDefault();
-    closeModal(overlay === el.confirmOverlay ? "confirm" : "modal");
+    closeModal(overlay === el.confirmOverlay ? "confirm" : overlay === el.detailOverlay ? "detail" : "modal");
     return;
   }
   if (event.key !== "Tab") return;
@@ -541,7 +568,7 @@ function groupExpanded(key) {
 }
 
 /**
- * 渲染侧栏模型列表：按功能模块分组，默认只露分组标题。
+ * 渲染分组模型列表，默认展开 / Render model groups, expanded by default.
  * 分组标题是 disclosure 按钮（aria-expanded / aria-controls），
  * 收起状态下用 data-active 标出当前模型所在分组，避免丢失上下文。
  */
@@ -614,11 +641,20 @@ function setGroupOpen(key, open, restoreFocus = true) {
 }
 
 function selectModel(name) {
-  if (!name || state.loading) return;
+  if (!name || state.busy || !state.models.some((model) => model.name === name)) return;
+  // 切换时废弃旧响应与延时搜索 / Invalidate stale responses and delayed searches on navigation.
+  clearTimeout(searchTimer);
+  requestSeq++;
+  state.loading = false;
+  state.pendingLoad = false;
   state.model = name;
+  state.openGroups.add(groupOf(name));
+  state.quickModels = [name, ...state.quickModels.filter((item) => item !== name)].slice(0, 5);
   state.page = 1;
   state.query = "";
   state.rows = [];
+  state.total = 0;
+  el.columnPicker.open = false;
   el.dataSearch.value = "";
   el.searchClear.hidden = true;
   el.crumbModel.textContent = modelLabel(name);
@@ -639,9 +675,12 @@ function setToolbar() {
   el.create.disabled = !ready;
   el.sync.disabled = !ready || !meta || !meta.has_sync;
   el.dataSearch.disabled = !state.model;
-  el.searchHint.textContent = state.model
-    ? t("search.hint_active")
-    : t("search.hint_idle");
+  el.columnPicker.hidden = !state.rows.length || state.loading;
+  el.tableTools.querySelectorAll('input[name="page-size"]').forEach((input) => {
+    input.disabled = !ready;
+  });
+  const fields = (meta?.search_fields || []).map(fieldLabel).join(" / ");
+  el.searchHint.textContent = fields ? t("workspace.search_fields", { fields }) : t("search.hint_idle");
 }
 
 async function loadData() {
@@ -662,7 +701,7 @@ async function loadData() {
     desc: t("state.loading_desc", { model: modelLabel(state.model), page: state.page }),
   });
 
-  const params = { page: state.page, size: PAGE_SIZE };
+  const params = { page: state.page, size: state.pageSize };
   if (state.query) params.q = state.query;
 
   try {
@@ -673,9 +712,9 @@ async function loadData() {
     state.total = Number(raw && raw.total) || 0;
     el.recordCount.textContent = t("summary.records", { n: state.total });
     el.pageSummary.textContent = state.query
-      ? t("summary.search", { q: state.query, size: PAGE_SIZE })
+      ? t("summary.search", { q: state.query, size: state.pageSize })
       : (rows.length
-        ? t("summary.page", { size: PAGE_SIZE, pages: totalPages() })
+        ? t("summary.page", { size: state.pageSize, pages: totalPages() })
         : t("summary.empty"));
 
     if (!rows.length) {
@@ -718,20 +757,29 @@ async function loadData() {
     if (token === requestSeq) {
       state.loading = false;
       setToolbar();
-    }
-    if (state.pendingLoad) {
-      state.pendingLoad = false;
-      loadData(); // 补发加载期间的最新查询（CodeRabbit R4）
+      if (state.pendingLoad) {
+        state.pendingLoad = false;
+        loadData(); // 补发最新查询 / Apply the latest queued search.
+      }
     }
   }
 }
 
 function totalPages() {
-  return Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+  return Math.max(1, Math.ceil(state.total / state.pageSize));
+}
+
+function updateDataSummary() {
+  el.recordCount.textContent = t("summary.records", { n: state.total });
+  el.pageSummary.textContent = state.query
+    ? t("summary.search", { q: state.query, size: state.pageSize })
+    : t("summary.page", { size: state.pageSize, pages: totalPages() });
 }
 
 function renderTable(rows) {
-  const columns = Object.keys(rows[0]);
+  const columns = visibleColumns();
+  const primary = columns.find((key) => !["id", "ids"].includes(key)) || columns[0];
+  renderColumnOptions();
   let html = '<table>' +
     `<caption class="sr-only">${escapeHtml(modelLabel(state.model))}</caption><thead><tr>`;
   for (const column of columns) {
@@ -752,12 +800,17 @@ function renderTable(rows) {
         empty ? "is-null" : "",
       ].filter(Boolean).join(" ");
       const attr = classes ? ` class="${classes}"` : "";
-      html += empty
-        ? `<td${attr}>—</td>`
-        : `<td${attr} title="${escapeHtml(String(value))}">${escapeHtml(String(value))}</td>`;
+      const text = displayValue(value);
+      html += column === primary
+        ? `<td${attr}><button class="record-link" type="button" data-action="detail" data-id="${id}" title="${escapeHtml(t("workspace.details"))}">${escapeHtml(empty ? "—" : text)}</button></td>`
+        : empty ? `<td${attr}>—</td>`
+        : typeof value === "boolean"
+          ? `<td${attr}><span class="value-badge" data-value="${value}">${escapeHtml(t(value ? "workspace.yes" : "workspace.no"))}</span></td>`
+          : `<td${attr} title="${escapeHtml(text)}">${escapeHtml(text)}</td>`;
     }
     html += '<td class="col-fill" aria-hidden="true"></td>';
     html += `<td class="col-actions">
+      <button class="row-btn detail-btn" type="button" data-action="detail" data-id="${id}">${escapeHtml(t("workspace.details"))}</button>
       <button class="row-btn" type="button" data-action="edit" data-id="${id}">${escapeHtml(t("modal.edit_btn"))}</button>
       <button class="row-btn" data-tone="danger" type="button" data-action="delete" data-id="${id}">${escapeHtml(t("modal.delete_btn"))}</button>
     </td></tr>`;
@@ -768,12 +821,12 @@ function renderTable(rows) {
 
 function renderPagination() {
   const pages = totalPages();
-  if (pages <= 1 && !state.query) {
-    state.showPager = false;
-    updateChrome();
-    return;
-  }
   state.showPager = true;
+  el.resultRange.textContent = t("workspace.result_range", {
+    start: (state.page - 1) * state.pageSize + 1,
+    end: Math.min(state.page * state.pageSize, state.total),
+    total: state.total,
+  });
   el.pageTotal.textContent = `${t("summary.records", { n: state.total })} · ${state.page} / ${pages}`;
   el.prev.disabled = state.page <= 1;
   el.next.disabled = state.page >= pages;
@@ -800,6 +853,8 @@ function renderPagination() {
 
 /** 数据区状态：加载中 / 空 / 失败 / 未选择，均带明确文案与可执行动作。 */
 function renderState({ icon: glyph, tone = "", title, desc, actions = [], spinner = false }) {
+  el.resultRange.textContent = "";
+  el.columnPicker.open = false;
   const buttons = actions.map((action) =>
     `<button class="btn"${action.primary ? ' data-variant="primary"' : ""} type="button" data-state-action="${action.action}">${escapeHtml(action.label)}</button>`
   ).join("");
@@ -814,6 +869,59 @@ function renderState({ icon: glyph, tone = "", title, desc, actions = [], spinne
     </div>`;
   state.showPager = false;
   updateChrome();
+}
+
+// 快捷模型、列偏好和只读详情 / Quick models, column preferences and read-only details.
+function renderQuickAccess() {
+  el.quickModels.innerHTML = state.quickModels.filter((name) =>
+    state.models.some((model) => model.name === name)
+  ).map((name) => `<button class="quick-model" type="button" data-quick-model="${escapeHtml(name)}"` +
+    ` aria-current="${state.view === "data" && name === state.model}"${state.busy ? " disabled" : ""}>` +
+    `${icon("database")}<span>${escapeHtml(modelLabel(name))}</span></button>`).join("");
+}
+
+function defaultColumns() {
+  const fields = currentColumns();
+  const priority = ["id", "ids", "name", "cn", "en", "title", "rewardName", "effect", "type", "rarity"];
+  return [...priority.filter((key) => fields.includes(key)), ...fields.filter((key) => !priority.includes(key))]
+    .slice(0, 5);
+}
+
+function visibleColumns() {
+  const fields = currentColumns();
+  const selected = state.visibleColumns.get(state.model) || defaultColumns();
+  const valid = selected.filter((key) => fields.includes(key));
+  return valid.length ? valid : defaultColumns();
+}
+
+function renderColumnOptions() {
+  const selected = visibleColumns();
+  el.columnOptions.innerHTML = currentColumns().map((key) => {
+    const checked = selected.includes(key);
+    return `<div class="column-option"><span>${escapeHtml(fieldLabel(key))}<small>${escapeHtml(key)}</small></span>` +
+      `<button class="switch" role="switch" type="button" data-column="${escapeHtml(key)}"` +
+      ` aria-label="${escapeHtml(fieldLabel(key))}" aria-checked="${checked}"` +
+      `${checked && selected.length === 1 ? " disabled" : ""}></button></div>`;
+  }).join("");
+}
+
+function displayValue(value) {
+  if (value == null || value === "") return "—";
+  if (typeof value === "boolean") return t(value ? "workspace.yes" : "workspace.no");
+  return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+}
+
+function openDetails(recordId) {
+  const row = state.rows.find((item) => String(item.id) === String(recordId));
+  if (!row || state.loading || state.busy) return;
+  state.detailId = recordId;
+  $("detail-title").textContent = row.name || row.cn || row.title || `${modelLabel(state.model)} #${recordId}`;
+  $("detail-subtitle").textContent = `${modelLabel(state.model)} / ${t("workspace.field_count", { n: Object.keys(row).length })}`;
+  $("detail-fields").innerHTML = Object.entries(row).map(([key, value]) =>
+    `<div class="detail-field"><dt>${escapeHtml(fieldLabel(key))}<small>${escapeHtml(key)}</small></dt>` +
+    `<dd>${escapeHtml(displayValue(value))}</dd></div>`).join("");
+  el.columnPicker.open = false;
+  openModal("detail");
 }
 
 function goToPage(page) {
@@ -898,7 +1006,7 @@ async function submitForm() {
     const result = unwrapResult(await apiPost(endpoint, body));
     if (!result.ok) throw new Error(result.error || t("toast.operation_failed"));
     showToast(state.editing ? t("toast.update_success") : t("toast.create_success"), "success");
-    closeModal("modal");
+    closeModal("modal", true);
     await loadData();
   } catch (err) {
     showToast(`${state.editing ? t("toast.update_failed") : t("toast.create_failed")}: ${err.message}`, "error");
@@ -948,7 +1056,7 @@ async function confirmDelete() {
     if (!result.ok) throw new Error(result.error || t("toast.delete_failed"));
     showToast(t("toast.delete_success"), "success");
     state.pendingDelete = null;
-    closeModal("confirm");
+    closeModal("confirm", true);
     await loadData();
   } catch (err) {
     showToast(`${t("toast.delete_failed")}: ${err.message}`, "error");
@@ -1091,7 +1199,7 @@ function renderConfigControl(item, value, id) {
   const options = Array.isArray(item.options) ? item.options : [];
   if (options.length) {
     const longOptions = options.some((option) => String(option).length > 16);
-    if (longOptions) {
+    if (options.length > 4 || longOptions) {
       const opts = options.map((option) =>
         `<option value="${escapeHtml(option)}"${String(value) === String(option) ? " selected" : ""}>${escapeHtml(optionLabel(option))}</option>`
       ).join("");
@@ -1105,8 +1213,8 @@ function renderConfigControl(item, value, id) {
   }
 
   if (item.type === "int" || item.type === "float") {
-    const min = item.min === null || item.min === undefined ? "" : ` min="${item.min}"`;
-    const max = item.max === null || item.max === undefined ? "" : ` max="${item.max}"`;
+    const min = item.min === null || item.min === undefined ? "" : ` min="${escapeHtml(item.min)}"`;
+    const max = item.max === null || item.max === undefined ? "" : ` max="${escapeHtml(item.max)}"`;
     const step = item.type === "float" ? ' step="0.1"' : ' step="1"';
     return `<input class="input" type="number" inputmode="numeric" id="${id}" data-key="${escapeHtml(item.key)}"
       value="${escapeHtml(String(value))}"${min}${max}${step} />`;
@@ -1318,6 +1426,56 @@ function resetConfig() {
 
 /* ---------------------------------------------------------------- 事件 */
 function bindEvents() {
+  el.quickModels.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-quick-model]");
+    if (button) selectModel(button.dataset.quickModel);
+  });
+  el.modelFilter.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") el.modelList.querySelector("[data-model]")?.click();
+  });
+  el.tableTools.addEventListener("change", (event) => {
+    if (event.target.name !== "page-size" || state.loading || state.busy) return;
+    state.pageSize = Number(event.target.value);
+    state.page = 1;
+    loadData();
+  });
+  el.columnOptions.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-column]");
+    if (!button || state.loading) return;
+    const key = button.dataset.column;
+    const selected = visibleColumns();
+    if (selected.includes(key) && selected.length === 1) return;
+    state.visibleColumns.set(state.model, selected.includes(key)
+      ? selected.filter((column) => column !== key) : [...selected, key]);
+    renderTable(state.rows);
+    el.columnOptions.querySelector(`[data-column="${CSS.escape(key)}"]`)?.focus();
+  });
+  $("columns-reset").addEventListener("click", () => {
+    state.visibleColumns.delete(state.model);
+    if (state.rows.length) renderTable(state.rows);
+  });
+  document.addEventListener("click", (event) => {
+    // 开关重绘会移除原目标，使用原始事件路径 / Switch rerenders detach the target; use the original path.
+    if (!event.composedPath().includes(el.columnPicker)) el.columnPicker.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!el.modalOverlay.hidden || !el.confirmOverlay.hidden || !el.detailOverlay.hidden) return;
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey ||
+      event.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (state.view !== "data") return;
+    event.preventDefault();
+    el.dataSearch.focus();
+  });
+  $("detail-close").addEventListener("click", () => closeModal("detail"));
+  $("detail-dismiss").addEventListener("click", () => closeModal("detail"));
+  el.detailOverlay.addEventListener("click", (event) => {
+    if (event.target === el.detailOverlay) closeModal("detail");
+  });
+  $("detail-edit").addEventListener("click", () => {
+    const id = state.detailId;
+    closeModal("detail");
+    openForm(id);
+  });
   /* 侧栏 */
   el.modelFilter.addEventListener("input", () => {
     // 关键词变化时重置「手动收起」，让命中分组重新全开
@@ -1380,7 +1538,8 @@ function bindEvents() {
     }
     const rowButton = event.target.closest("[data-action]");
     if (!rowButton) return;
-    if (rowButton.dataset.action === "edit") openForm(rowButton.dataset.id);
+    if (rowButton.dataset.action === "detail") openDetails(rowButton.dataset.id);
+    else if (rowButton.dataset.action === "edit") openForm(rowButton.dataset.id);
     else if (rowButton.dataset.action === "delete") openDeleteConfirm(rowButton.dataset.id);
   });
 
@@ -1560,6 +1719,8 @@ function applyContext(ctx) {
   renderModelList();
   if (state.view === "settings" && state.configLoaded) renderSettings();
   if (state.rows.length && state.view === "data") renderTable(state.rows);
+  if (state.rows.length) renderPagination();
+  setToolbar();
   updateChrome();
 }
 
@@ -1592,6 +1753,9 @@ function applyStaticTexts() {
   $("confirm-cancel").textContent = t("modal.cancel");
   el.confirmDelete.textContent = t("confirm.delete_btn");
   el.searchHint.textContent = state.model ? t("search.hint_active") : t("search.hint_idle");
+  el.searchClear.setAttribute("aria-label", t("actions.clear_search"));
+  el.sidebar.setAttribute("aria-label", t("sidebar.title"));
+  [$("modal-close"), $("confirm-close")].forEach((button) => button.setAttribute("aria-label", t("workspace.close")));
   if (!state.model) el.pageSummary.textContent = t("toolbar.select_model");
   if (state.models.length) el.modelSummary.textContent = t("summary.models", { n: state.models.length });
 }
@@ -1600,8 +1764,12 @@ function applyStaticTexts() {
 async function init() {
   bindEvents();
 
-  const bridge = getBridge();
-  const ctx = bridge && typeof bridge.getContext === "function" ? bridge.getContext() : null;
+  const bridge = await waitBridge();
+  if (!bridge) {
+    showNotice(t("errors.no_bridge"), "error");
+    return;
+  }
+  const ctx = await withTimeout(bridge.ready());
   if (ctx) {
     // 上下文没给语言时退到浏览器语言，再不行才是英文
     state.rawLocale = ctx.locale || navigator.language || "";
@@ -1621,4 +1789,8 @@ async function init() {
   await loadModels(true);
 }
 
-init();
+init().catch((err) => {
+  showNotice(t("notice.load_failed", { error: err.message }), "error");
+  renderState({ icon: "alert", title: t("state.error_title"), desc: err.message,
+    actions: [{ action: "retry-models", label: t("actions.retry"), primary: true }] });
+});

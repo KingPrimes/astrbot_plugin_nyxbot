@@ -13,7 +13,7 @@ from typing import Any
 import orjson
 
 from astrbot.api import logger
-from astrbot.core.utils.astrbot_path import get_astrbot_config_path
+from astrbot.api.util import get_astrbot_data_path
 
 from ..util import get_plugin_name
 
@@ -69,7 +69,7 @@ class PluginConfig:
         schema_path = str(Path(plugin_dir) / "_conf_schema.json")
 
         # 通过 AstrBot 提供的接口获取配置目录
-        config_dir = get_astrbot_config_path()
+        config_dir = Path(get_astrbot_data_path()) / "config"
         # 通过 metadata.yaml 获取插件名称
         plugin_name = get_plugin_name()
         config_path = str(Path(config_dir) / f"{plugin_name}_config.json")

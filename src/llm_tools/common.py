@@ -4,26 +4,60 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from functools import partial, wraps
-from inspect import Parameter, signature
+from inspect import Parameter, Signature, signature
 from typing import TYPE_CHECKING, Any
 
 import orjson
 from pydantic import BaseModel
 
+from astrbot.api import sp
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.star import Star
-from astrbot.core.provider.register import llm_tools
-from astrbot.core.star.star_handler import star_handlers_registry
+from astrbot.api.star import Context, Star
 
 from ...registry import MAIN_MODULE, _patch_module, command_prefix
 from ..init import init_ready
 from ..model.world_state.base import DateField
 from ..service.tool_jobs import ToolResult
+from ..util.metadata import get_plugin_name
 
 if TYPE_CHECKING:
     from ...main import NyxBotPlugin
 
 type ToolHandler = Callable[..., Awaitable[str | ToolResult]]
+
+# 只保存本插件的签名，宿主工具通过公开 Context 接口访问。
+# Keep plugin-owned signatures and access host tools through the public Context API.
+_TOOL_SIGNATURES: dict[str, Signature] = {}
+_TOOL_OBJECTS = {
+    "whisper": "get_trade_whisper",
+    "gold_ducats": "get_gold_ducat_items",
+    "silver_ducats": "get_silver_ducat_items",
+    "analyse_riven": "analyze_riven",
+    "market_home": "get_in_game_market",
+    "sisters": "get_sisters_of_parvos",
+    "clan_vault": "get_weekly_vault_bonus",
+    "varzia": "get_varzia_inventory",
+    "descendia": "get_descendia_schedule",
+}
+
+
+def configure_tools(context: Context) -> None:
+    """用公开工具管理器完善参数契约 / Complete schemas through the public tool manager."""
+    manager = context.get_llm_tool_manager()
+    for name, parameters in _TOOL_SIGNATURES.items():
+        registered = manager.get_func(name)
+        if registered is None:
+            raise RuntimeError(f"NyxBot tool was not registered: {name}")
+        schema = registered.parameters
+        properties = schema["properties"]
+        required = [key for key in properties if parameters.parameters[key].default is Parameter.empty]
+        if required:
+            schema["required"] = required
+        else:
+            schema.pop("required", None)
+        for key, prop in properties.items():
+            if parameters.parameters[key].annotation in (int, "int"):
+                prop["type"] = "integer"
 
 
 def command_tool(handler: str) -> Callable[[ToolHandler], ToolHandler]:
@@ -31,30 +65,36 @@ def command_tool(handler: str) -> Callable[[ToolHandler], ToolHandler]:
     return partial(tool, command_handler=handler)
 
 
-def _command_error(plugin: Star, event: AstrMessageEvent, handler: str) -> str | None:
-    """检查指令组与子指令的实时权限 / Check live permissions on the group and command."""
+async def _command_error(plugin: Star, event: AstrMessageEvent, handler: str) -> str | None:
+    """读取公开数据库和偏好接口中的指令权限 / Read command policy through public services."""
     names = ("_wf_group_handler", handler) if command_prefix else (handler,)
+    overrides = await sp.global_get("alter_cmd", {})
+    policies = overrides.get(get_plugin_name(), {})
     for name in names:
-        metadata = star_handlers_registry.get_handler_by_full_name(f"{MAIN_MODULE}_{name}")
-        if not metadata or not metadata.enabled:
+        record = await plugin.context.get_db().get_command_config(f"{MAIN_MODULE}_{name}")
+        if record is not None and not record.enabled:
             return "对应指令已停用或不可用。"
-        for guard in metadata.event_filters:
-            if isinstance(guard, filter.PermissionTypeFilter):
-                config = plugin.context.get_config(umo=event.unified_msg_origin)
-                if not guard.filter(event, config):
-                    return "当前会话没有使用此指令的权限。"
+        permission = policies.get(name, {}).get("permission", "member")
+        permission_type = filter.PermissionType.__members__.get(permission.upper())
+        if permission_type is None:
+            return "对应指令的权限配置不可用。"
+        guard = filter.PermissionTypeFilter(permission_type)
+        if not guard.filter(event, plugin.context.get_config(umo=event.unified_msg_origin)):
+            return "当前会话没有使用此指令的权限。"
     return None
 
 
 def tool(func: ToolHandler, *, command_handler: str | None = None) -> ToolHandler:
     """与指令共用主模块归属，便于绑定与卸载 / Bind and unload tools with the plugin."""
-    name = f"nyxbot_{func.__name__}"
+    name = "llm_nyxbot_" + _TOOL_OBJECTS.get(func.__name__, f"get_{func.__name__}")
     parameters = signature(func)
 
     @wraps(func)
     async def ready(plugin: NyxBotPlugin, event: AstrMessageEvent, *args: Any, **kwargs: Any) -> str:
         async def query() -> str | ToolResult:
-            if command_handler and (error := _command_error(plugin, event, command_handler)):
+            if error := await plugin.wait_ready():
+                return result({"tool": name, "status": "error", "code": "initialization_failed", "message": error})
+            if command_handler and (error := await _command_error(plugin, event, command_handler)):
                 return result({"tool": name, "status": "error", "code": "command_unavailable", "message": error})
             await init_ready()
             return await func(plugin, event, *args, **kwargs)
@@ -67,17 +107,7 @@ def tool(func: ToolHandler, *, command_handler: str | None = None) -> ToolHandle
         return await plugin.tool_jobs.run(event, name, query, arguments)
 
     registered = filter.llm_tool(name=name)(_patch_module(ready))
-    # 补齐宿主装饰器生成的 schema / Complete the schema built by the host decorator.
-    registered_tool = llm_tools.get_func(name)
-    assert registered_tool is not None
-    schema = registered_tool.parameters
-    properties = schema["properties"]
-    required = [key for key in properties if parameters.parameters[key].default is Parameter.empty]
-    if required:
-        schema["required"] = required
-    for key, prop in properties.items():
-        if parameters.parameters[key].annotation in (int, "int"):
-            prop["type"] = "integer"
+    _TOOL_SIGNATURES[name] = parameters
     return registered
 
 

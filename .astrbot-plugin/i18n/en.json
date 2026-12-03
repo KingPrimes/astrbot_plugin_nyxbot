@@ -72,7 +72,7 @@
         "no_data": "No data",
         "loading": "Loading...",
         "load_failed": "Failed to load",
-        "search_placeholder": "Search in this model, press Enter…"
+        "search_placeholder": "Search by name or keyword…"
       },
       "pagination": {
         "prev": "Previous",
@@ -388,6 +388,23 @@
       },
       "crumb": {
         "root": "Data manager"
+      },
+      "workspace": {
+        "eyebrow": "Origin System · Data Archive",
+        "quick_access": "Quick access",
+        "search_label": "Search this dataset",
+        "search_shortcut": "Quick search",
+        "search_fields": "Search fields: {fields}",
+        "columns": "Columns",
+        "reset_columns": "Reset",
+        "page_size": "Per page",
+        "result_range": "{start}–{end} of {total} records",
+        "details": "Details",
+        "detail_eyebrow": "Record archive",
+        "close": "Close",
+        "field_count": "{n} fields",
+        "yes": "Yes",
+        "no": "No"
       }
     }
   }

@@ -6,7 +6,7 @@
 
 AstrBot 的 Warframe 助手插件，提供世界状态查询、市场交易、紫卡分析、订阅通知等功能。
 
-[![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.29.4%2C%3C5-blue)](https://github.com/AstrBotDevs/AstrBot)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.30.2%2C%3C5-blue)](https://github.com/AstrBotDevs/AstrBot)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.12-green)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
@@ -88,26 +88,29 @@ AstrBot 的 Warframe 助手插件，提供世界状态查询、市场交易、�
 
 ### AstrBot 模型工具
 
-重载 NyxBot 后，支持工具调用的聊天模型可以使用以 `nyxbot_` 开头的工具。若当前人格指定了工具清单，请在清单里启用所需工具。可以直接问「本周火星集市卖什么？」或「查一下 Frost Prime 一套的 PC 卖价」。模型会收到可用于回答的文本、价格和日期。紫卡分析读取本条消息附带的截图，市场取句按会话及查询者匹配。
+重载 NyxBot 后，支持工具调用的聊天模型可以使用以 `llm_nyxbot_` 开头的工具，统一采用小写 snake_case 和「名称 + 对象」命名，例如 `llm_nyxbot_get_market_orders`、`llm_nyxbot_analyze_riven`。若当前人格指定了工具清单，请重新选择更名后的工具。可以直接问「本周火星集市卖什么？」或「查一下 Frost Prime 一套的 PC 卖价」。模型会收到可用于回答的文本、价格和日期。紫卡分析读取本条消息附带的截图，市场取句按会话及查询者匹配。
 
 | 专项工具 | 可查询的内容 |
 |---|---|
-| `nyxbot_news` | 游戏内新闻与社区公告，优先显示中文标题及原文链接 |
-| `nyxbot_event_announcements` | 新闻中带活动开始或结束时间的公告 |
-| `nyxbot_flash_sales` | 当前生效的游戏内商城价格、买赠及展示规则 |
-| `nyxbot_market_home` | 首页货架及商品。先列分区，再按分区标识查看商品 |
+| `llm_nyxbot_get_news` | 游戏内新闻与社区公告，优先显示中文标题及原文链接 |
+| `llm_nyxbot_get_event_announcements` | 新闻中带活动开始或结束时间的公告 |
+| `llm_nyxbot_get_flash_sales` | 当前生效的游戏内商城价格、买赠及展示规则 |
+| `llm_nyxbot_get_in_game_market` | 首页货架及商品。先列分区，再按分区标识查看商品 |
 
-列表结果中的 `next_page` 指向下一页。公开指令各有对应工具，并沿用原指令的权限。紫卡拍卖使用 `nyxbot_riven_auctions`（WR）；独立的 RM 指令目前仅提供功能状态。
+列表结果中的 `next_page` 指向下一页。公开指令各有对应工具，并沿用原指令的权限。紫卡拍卖使用 `llm_nyxbot_get_riven_auctions`（WR）；独立的 RM 指令目前仅提供功能状态。
 
-工具在本轮最多等待 0.5 秒。慢查询返回 `pending` 后继续在后台运行，用户可以继续对话。任务结束后，NyxBot 将原问题、参数和结果交给原会话的聊天模型，由模型补发回复。上游请求失败会返回 `error`，部分数据不可用会返回 `partial` 并附上已取得的数据。插件卸载会取消在途任务；支持后台取消的 AstrBot 版本也可用 `/stop` 停止。
+工具在本轮最多等待 0.5 秒。慢查询返回 `pending` 后继续在后台运行，用户可以继续对话。任务结束后，NyxBot 通过公开的 `context.agent.run_turn()` 把原问题、参数和结果提交到原对话，由框架管理排队、模型、审核、发送与历史。切换对话后不补发旧结果。上游请求失败会返回 `error`，部分数据不可用会返回 `partial` 并附上已取得的数据。插件卸载或原轮次取消时会回收在途任务。
 
 ---
 
 ## 插件页面（Plugin Pages）
 
-WebUI 里只有一个视图 `nyxbot-admin`（`pages/nyxbot-admin/`），左侧是数据模型导航，底部「系统 → 插件设置」进入配置页。
+WebUI 里只有一个视图 `nyxbot-admin`（`views/nyxbot-admin/`），在 `metadata.yaml` 声明为 `plugin_page`。左侧是数据模型导航，底部「系统 → 插件设置」进入配置页。页面通过 `AstrBotPluginView.ready()` 等待宿主上下文，再用 Bridge 访问 `astrbot.api.web` 注册的接口。
 
-- **数据管理**：模型分页查询、按字段搜索、新增 / 编辑 / 删除、从数据源同步。
+本地开发请把插件复制到 AstrBot 的 `data/plugins/` 内。指向该目录外的符号链接或 Windows 目录联接会被视图路径校验拒绝；更新源码后需同步副本并重载插件。初始化失败时，指令和模型工具会暂停业务并提示查看日志、处理后重载。
+
+- **数据管理**：Warframe 深色金属风格，跟随宿主主题；模型分组默认展开，快捷入口随访问更新。搜索会提示可检索字段，支持 `/` 聚焦搜索框。
+- **数据表格**：默认展示最多 5 个重点字段，可切换显示列、恢复默认，以及选择每页 20 / 50 / 100 条。点击名称或「详情」查看完整字段，再进入编辑；新增 / 编辑 / 删除和数据源同步保留，删除需二次确认。
 - **插件设置**：读取 `_conf_schema.json` 生成表单（文本框 / 数字 / 开关 / 单选 / 下拉），保存后写入插件配置文件并刷新内存配置。启动期读取的项（指令前缀、初始化模式、更新间隔、图片样式、数据库调试）标注「需重载」，重载插件后生效。
 - **多语言**：页面文案由 `.astrbot-plugin/i18n/*.json` 提供，跟随 AstrBot 当前语言。AstrBot 设为韩语等没有对应文案文件的语言时，自动回退英文（目前提供 `zh-CN` / `en` / `ru`）。
 - **后端接口**：`GET /astrbot_plugin_nyxbot/config`、`POST /astrbot_plugin_nyxbot/config/update`、`GET /astrbot_plugin_nyxbot/i18n`，与 `models`、`data/<model>` 一同注册。
@@ -162,7 +165,7 @@ WebUI 里只有一个视图 `nyxbot-admin`（`pages/nyxbot-admin/`），左侧�
   src/util/        →  工具函数（HTTP 重试 / 缓存 / 时间格式化 / 字符串 / 压缩）
   src/init/        →  初始化引擎（TortoiseORM 连接 / 导出文件下载）
   src/web_api/     →  Plugin Pages 管理后台 API
-  pages/           →  插件可视化视图前端（单一 View：数据管理 + 插件设置）
+  views/           →  插件可视化视图前端（单一 View：数据管理 + 插件设置）
 ```
 
 ### 数据流
@@ -304,7 +307,7 @@ astrbot_plugin_nyxbot/
 ├── requirements.txt           # Python 依赖
 ├── logo.png                   # 插件图标
 ├── LICENSE                    # 开源协议
-├── pages/                     # 插件可视化视图（每个一级目录 = 一个 View）
+├── views/                     # 插件可视化视图（每个一级目录 = 一个 View）
 │   └── nyxbot-admin/          # 数据管理页：模型 CRUD + 插件设置
 ├── src/
 │   ├── api/                   # 外部 API 封装
@@ -338,7 +341,7 @@ astrbot_plugin_nyxbot/
 
 | 类别 | 技术 | 说明 |
 |------|------|------|
-| 框架 | [AstrBot](https://github.com/AstrBotDevs/AstrBot) | 插件框架（`>=4.29.4,<5`） |
+| 框架 | [AstrBot](https://github.com/AstrBotDevs/AstrBot) | 插件框架（`>=4.30.2,<5`） |
 | 数据库 | TortoiseORM + SQLite | 异步 ORM，本地 SQLite 存储 |
 | 渲染 | Pillow | 信息卡片直接绘制，无需浏览器 |
 | OCR | RapidOCR + onnxruntime | PP-OCRv6 small 模型内置，子进程隔离，CPU 推理 |

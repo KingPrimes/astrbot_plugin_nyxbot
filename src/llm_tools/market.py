@@ -183,4 +183,4 @@ async def analyse_riven(self: object, event: AstrMessageEvent) -> str:
 @command_tool("wf_riven_market")
 async def riven_market(self: object, event: AstrMessageEvent) -> str:
     """查询独立 Riven Market（RM）支持状态 / Standalone Riven Market availability."""
-    return "RM 指令暂未实现。查询 Warframe.Market 紫卡拍卖请使用 nyxbot_riven_auctions。"
+    return "RM 指令暂未实现。查询 Warframe.Market 紫卡拍卖请使用 llm_nyxbot_get_riven_auctions。"

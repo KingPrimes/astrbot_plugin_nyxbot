@@ -17,13 +17,17 @@ AstrBot 插件管理器通过匹配 handler_module_path 与主插件模块路径
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, Callable
+from functools import wraps
+from inspect import isasyncgenfunction
 from pathlib import Path
+from typing import Any
 
 import orjson
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.core.utils.astrbot_path import get_astrbot_config_path
+from astrbot.api.util import get_astrbot_data_path
 
 from .src.util.framework_caps import BUTTON_ACTION_AVAILABLE
 
@@ -37,6 +41,21 @@ def _patch_module(func):
     """
     func.__module__ = MAIN_MODULE
     return func
+
+
+def _ready_handler(func: Callable[..., Any]) -> Callable[..., AsyncGenerator[Any, None]]:
+    """统一等待初始化，失败时给出可操作提示 / Gate commands on initialization with a reload hint."""
+    @wraps(func)
+    async def ready(plugin: Any, event: AstrMessageEvent, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
+        if error := await plugin.wait_ready():
+            yield event.plain_result(error)
+            return
+        if isasyncgenfunction(func):
+            async for result in func(plugin, event, *args, **kwargs):
+                yield result
+        elif (result := await func(plugin, event, *args, **kwargs)) is not None:
+            yield result
+    return _patch_module(ready)
 
 
 def _button_action_filter(action_id: str | None = None):
@@ -65,7 +84,7 @@ def _load_prefix_from_config() -> str:
     """
     try:
         plugin_dir = Path(__file__).resolve().parent
-        config_path = Path(get_astrbot_config_path()) / f"{plugin_dir.name}_config.json"
+        config_path = (Path(get_astrbot_data_path()) / "config") / f"{plugin_dir.name}_config.json"
 
         if config_path.exists():
             config = orjson.loads(config_path.read_text(encoding="utf-8-sig"))
@@ -94,7 +113,7 @@ class _PatchedRegisteringCommandable:
         """
         def decorator(func):
             _patch_module(func)
-            return self._registering.command(name, alias=alias, **kwargs)(func)
+            return self._registering.command(name, alias=alias, **kwargs)(_ready_handler(func))
         return decorator
 
     def group(self, name=None, alias=None, **kwargs):
@@ -128,7 +147,7 @@ class _PatchedRegisteringCommandable:
         """
         def decorator(func):
             _patch_module(func)
-            return _button_action_filter(action_id)(func)
+            return _button_action_filter(action_id)(_ready_handler(func))
         return decorator
 
 
@@ -146,7 +165,7 @@ class _PatchedTopLevelCommandable:
         """
         def decorator(func):
             _patch_module(func)
-            return filter.command(name, alias=alias, **kwargs)(func)
+            return filter.command(name, alias=alias, **kwargs)(_ready_handler(func))
         return decorator
 
     def group(self, name=None, alias=None, **kwargs):
@@ -179,7 +198,7 @@ class _PatchedTopLevelCommandable:
         """
         def decorator(func):
             _patch_module(func)
-            return _button_action_filter(action_id)(func)
+            return _button_action_filter(action_id)(_ready_handler(func))
         return decorator
 
 

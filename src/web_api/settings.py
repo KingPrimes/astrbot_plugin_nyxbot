@@ -22,7 +22,8 @@ import orjson
 
 from astrbot.api import logger
 from astrbot.api.star import Context
-from astrbot.core.utils.astrbot_path import get_astrbot_config_path
+from astrbot.api.web import json_response, request
+from astrbot.api.util import get_astrbot_data_path
 
 from ..config.config import reload_plugin_config
 from ..util import get_plugin_name
@@ -79,7 +80,7 @@ def _load_schema() -> dict[str, Any]:
 
 def _config_file_path() -> Path:
     """插件配置文件路径（与 ``PluginConfig`` 保持一致）。"""
-    return Path(get_astrbot_config_path()) / f"{get_plugin_name()}_config.json"
+    return (Path(get_astrbot_data_path()) / "config") / f"{get_plugin_name()}_config.json"
 
 
 def _current_values(schema: dict[str, Any], config: Any) -> dict[str, Any]:
@@ -254,9 +255,6 @@ def register_settings_apis(context: Context, config: Any = None) -> None:
     # ------------------------------------------------------------------ 读取
     async def get_config():
         """返回配置项元信息与当前值。"""
-        # quart 是「仅运行时可用」的宿主依赖（测试环境无此包），按规范
-        # 延迟到函数内导入，属合理例外而非局部导入（审查 P3-3）。
-        from quart import jsonify
 
         schema = _load_schema()
         items: list[dict[str, Any]] = []
@@ -285,7 +283,7 @@ def register_settings_apis(context: Context, config: Any = None) -> None:
             _GROUP_ORDER.get(entry["group"], len(_GROUP_ORDER)),
             list(schema).index(entry["key"]),
         ))
-        return jsonify({"items": items, "values": _current_values(schema, config)})
+        return json_response({"items": items, "values": _current_values(schema, config)})
 
     context.register_web_api(
         f"/{plugin}/config",
@@ -297,13 +295,11 @@ def register_settings_apis(context: Context, config: Any = None) -> None:
     # ------------------------------------------------------------------ 写入
     async def update_config():
         """校验并保存配置项。"""
-        # quart 仅运行时可用（同 get_config 内说明，审查 P3-3）。
-        from quart import jsonify, request
 
-        payload = await request.get_json(silent=True) or {}
+        payload = await request.json(default={}) or {}
         values = payload.get("values")
         if not isinstance(values, dict):
-            return jsonify({"success": False, "error": "values must be an object"}), 400
+            return json_response({"success": False, "error": "values must be an object"}, status_code=400)
 
         schema = _load_schema()
         before = _current_values(schema, config)
@@ -324,20 +320,20 @@ def register_settings_apis(context: Context, config: Any = None) -> None:
         if errors:
             # 字段级校验失败用 200 + success=false：Plugin Pages 的 bridge 对
             # 非 2xx 只抛出错误文本，拿不到 errors 明细，页面就无法高亮具体项。
-            return jsonify({"success": False, "errors": errors})
+            return json_response({"success": False, "errors": errors})
 
         try:
             await _persist(config, cleaned)
         except Exception as exc:  # noqa: BLE001 - 写盘失败要回给页面
             logger.error(f"保存插件配置失败: {exc}", exc_info=True)
-            return jsonify({"success": False, "error": str(exc)}), 500
+            return json_response({"success": False, "error": str(exc)}, status_code=500)
 
         changed = [key for key, value in cleaned.items() if before.get(key) != value]
         reload_keys = [key for key in changed if key in RELOAD_KEYS]
         if changed:
             logger.info(f"插件配置已更新: {', '.join(changed)}")
 
-        return jsonify({
+        return json_response({
             "success": True,
             "values": _current_values(schema, config),
             "changed": changed,
@@ -358,8 +354,6 @@ def register_settings_apis(context: Context, config: Any = None) -> None:
         只返回本视图（``nyxbot-admin``）的文案；语言列表来自 i18n 目录，
         前端据此判断 AstrBot 当前语言是否有对应文件，没有就回退英文。
         """
-        # quart 仅运行时可用（同 get_config 内说明，审查 P3-3）。
-        from quart import jsonify
 
         pages: dict[str, Any] = {}
         if _I18N_DIR.is_dir():
@@ -375,7 +369,7 @@ def register_settings_apis(context: Context, config: Any = None) -> None:
 
         locales = sorted(pages)
         fallback = "en" if "en" in pages else (locales[0] if locales else "en")
-        return jsonify({"locales": locales, "fallback": fallback, "pages": pages})
+        return json_response({"locales": locales, "fallback": fallback, "pages": pages})
 
     context.register_web_api(
         f"/{plugin}/i18n",

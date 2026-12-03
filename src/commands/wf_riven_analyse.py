@@ -20,7 +20,7 @@ from PIL import Image as PILImage
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
-from astrbot.core.utils.session_waiter import session_waiter
+from astrbot.api.util import session_waiter
 
 from ...registry import wf
 from ..init import init_ready
@@ -29,7 +29,7 @@ from ..render.card_riven_analyse import render_riven_analyse_card
 from ..service.riven_analyse import AnalyseStatus, RivenAnalyseService
 
 if TYPE_CHECKING:
-    from astrbot.core.utils.session_waiter import SessionController
+    from astrbot.api.util import SessionController
 
 
 @wf.command(name="紫卡分析", alias=["分析紫卡", "Wfen"])

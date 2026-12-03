@@ -8,11 +8,12 @@ from __future__ import annotations
 from typing import Any
 
 from astrbot.api import logger
+from astrbot.api.star import Context
+from astrbot.api.web import json_response, request
 
 from ..util import get_plugin_name
 from ..util.alias_cache import invalidate_alias_cache
 from ..util.search_index import invalidate as invalidate_search_index
-from astrbot.api.star import Context
 
 from ..model.alias import Alias
 from ..model.arbitration_tier import ArbitrationTier
@@ -257,7 +258,6 @@ def register_data_apis(context: Context) -> None:
     # ========================================================================
     async def list_models():
         """列出所有可用模型及其元数据。"""
-        from quart import jsonify
 
         models = []
         for name, meta in _MODEL_REGISTRY.items():
@@ -270,7 +270,7 @@ def register_data_apis(context: Context) -> None:
                 # 空模型（零记录）也能生成可提交的新增表单
                 "fields": _public_fields(model_cls._meta),
             })
-        return jsonify({"models": models})
+        return json_response({"models": models})
 
     context.register_web_api(
         f"/{PLUGIN_NAME}/models",
@@ -284,25 +284,24 @@ def register_data_apis(context: Context) -> None:
     # ========================================================================
     async def query_model(model: str):
         """查询指定模型的分页数据。"""
-        from quart import jsonify, request
 
         meta = _MODEL_REGISTRY.get(model)
         if not meta:
-            return jsonify({"error": f"Unknown model: {model}"}), 404
+            return json_response({"error": f"Unknown model: {model}"}, status_code=404)
 
         model_cls = meta["class"]
         search_fields = meta["search_fields"]
 
-        page = int(request.args.get("page", 1))
-        size = int(request.args.get("size", 20))
-        q = request.args.get("q", "").strip()
+        page = int(request.query.get("page", 1))
+        size = int(request.query.get("size", 20))
+        q = request.query.get("q", "").strip()
 
         items, total = await DataAdminService.query(
             model_cls, search_fields, page, size, q,
         )
 
         serialized = [_serialize_instance(item) for item in items]
-        return jsonify({"items": serialized, "total": total})
+        return json_response({"items": serialized, "total": total})
 
     context.register_web_api(
         f"/{PLUGIN_NAME}/data/<model>",
@@ -316,24 +315,23 @@ def register_data_apis(context: Context) -> None:
     # ========================================================================
     async def create_model_record(model: str):
         """添加新记录。"""
-        from quart import jsonify, request
 
         meta = _MODEL_REGISTRY.get(model)
         if not meta:
-            return jsonify({"error": f"Unknown model: {model}"}), 404
+            return json_response({"error": f"Unknown model: {model}"}, status_code=404)
 
         model_cls = meta["class"]
-        data = await request.get_json()
+        data = await request.json(default={})
         if not data:
-            return jsonify({"error": "No data provided"}), 400
+            return json_response({"error": "No data provided"}, status_code=400)
 
         try:
             instance = await DataAdminService.create(model_cls, data)
             _invalidate_search_caches(model)
-            return jsonify({"success": True, "data": _serialize_instance(instance)})
+            return json_response({"success": True, "data": _serialize_instance(instance)})
         except Exception as e:
             logger.error(f"创建 {model} 记录失败: {e}")
-            return jsonify({"error": str(e)}), 500
+            return json_response({"error": str(e)}, status_code=500)
 
     context.register_web_api(
         f"/{PLUGIN_NAME}/data/<model>/create",
@@ -347,30 +345,29 @@ def register_data_apis(context: Context) -> None:
     # ========================================================================
     async def update_model_record(model: str):
         """修改已有记录。"""
-        from quart import jsonify, request
 
         meta = _MODEL_REGISTRY.get(model)
         if not meta:
-            return jsonify({"error": f"Unknown model: {model}"}), 404
+            return json_response({"error": f"Unknown model: {model}"}, status_code=404)
 
         model_cls = meta["class"]
-        data = await request.get_json()
+        data = await request.json(default={})
         if not data:
-            return jsonify({"error": "No data provided"}), 400
+            return json_response({"error": "No data provided"}, status_code=400)
 
         record_id = data.pop("id", None)
         if record_id is None:
-            return jsonify({"error": "Missing 'id' field"}), 400
+            return json_response({"error": "Missing 'id' field"}, status_code=400)
 
         try:
             instance = await DataAdminService.update(model_cls, record_id, data)
             _invalidate_search_caches(model)
-            return jsonify({"success": True, "data": _serialize_instance(instance)})
+            return json_response({"success": True, "data": _serialize_instance(instance)})
         except ValueError:
-            return jsonify({"error": f"Record {record_id} not found"}), 404
+            return json_response({"error": f"Record {record_id} not found"}, status_code=404)
         except Exception as e:
             logger.error(f"更新 {model} 记录失败: {e}")
-            return jsonify({"error": str(e)}), 500
+            return json_response({"error": str(e)}, status_code=500)
 
     context.register_web_api(
         f"/{PLUGIN_NAME}/data/<model>/update",
@@ -384,27 +381,26 @@ def register_data_apis(context: Context) -> None:
     # ========================================================================
     async def delete_model_record(model: str):
         """删除记录。"""
-        from quart import jsonify, request
 
         meta = _MODEL_REGISTRY.get(model)
         if not meta:
-            return jsonify({"error": f"Unknown model: {model}"}), 404
+            return json_response({"error": f"Unknown model: {model}"}, status_code=404)
 
         model_cls = meta["class"]
-        data = await request.get_json()
+        data = await request.json(default={})
         record_id = data.get("id") if data else None
         if record_id is None:
-            return jsonify({"error": "Missing 'id' field"}), 400
+            return json_response({"error": "Missing 'id' field"}, status_code=400)
 
         try:
             deleted = await DataAdminService.delete(model_cls, record_id)
             if not deleted:
-                return jsonify({"error": f"Record {record_id} not found"}), 404
+                return json_response({"error": f"Record {record_id} not found"}, status_code=404)
             _invalidate_search_caches(model)
-            return jsonify({"success": True})
+            return json_response({"success": True})
         except Exception as e:
             logger.error(f"删除 {model} 记录失败: {e}")
-            return jsonify({"error": str(e)}), 500
+            return json_response({"error": str(e)}, status_code=500)
 
     context.register_web_api(
         f"/{PLUGIN_NAME}/data/<model>/delete",
@@ -418,15 +414,14 @@ def register_data_apis(context: Context) -> None:
     # ========================================================================
     async def sync_model(model: str):
         """从 CDN/API 数据源重新拉取数据并刷新本地库。"""
-        from quart import jsonify
 
         meta = _MODEL_REGISTRY.get(model)
         if not meta:
-            return jsonify({"error": f"Unknown model: {model}"}), 404
+            return json_response({"error": f"Unknown model: {model}"}, status_code=404)
 
         sync_func = meta.get("sync_func")
         if not sync_func:
-            return jsonify({"error": f"Model {model} has no sync function"}), 400
+            return json_response({"error": f"Model {model} has no sync function"}, status_code=400)
 
         try:
             result = await sync_func()
@@ -438,9 +433,7 @@ def register_data_apis(context: Context) -> None:
                 and result <= 0
             ):
                 logger.warning(f"同步 {model} 未获得数据（返回值 {result!r}）")
-                return jsonify(
-                    {"error": f"模型 {model} 同步未获得数据，数据源可能不可用"}
-                ), 502
+                return json_response({"error": f"模型 {model} 同步未获得数据，数据源可能不可用"}, status_code=502)
             invalidate_search_index()
             invalidate_alias_cache()
             detail = (
@@ -448,12 +441,12 @@ def register_data_apis(context: Context) -> None:
                 if isinstance(result, int) and not isinstance(result, bool)
                 else ""
             )
-            return jsonify(
+            return json_response(
                 {"success": True, "message": f"模型 {model} 数据同步完成{detail}"}
             )
         except Exception as e:
             logger.error(f"同步 {model} 数据失败: {e}")
-            return jsonify({"error": str(e)}), 500
+            return json_response({"error": str(e)}, status_code=500)
 
     context.register_web_api(
         f"/{PLUGIN_NAME}/data/<model>/sync",

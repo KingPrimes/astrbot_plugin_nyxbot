@@ -72,7 +72,7 @@
         "no_data": "暂无数据",
         "loading": "加载中...",
         "load_failed": "加载失败",
-        "search_placeholder": "在当前模型内搜索，回车确认…"
+        "search_placeholder": "输入名称或关键词，自动搜索…"
       },
       "pagination": {
         "prev": "上一页",
@@ -388,6 +388,23 @@
       },
       "crumb": {
         "root": "后台数据管理"
+      },
+      "workspace": {
+        "eyebrow": "始源星系 · 数据档案",
+        "quick_access": "快速访问",
+        "search_label": "检索当前数据集",
+        "search_shortcut": "快速搜索",
+        "search_fields": "搜索字段：{fields}",
+        "columns": "显示列",
+        "reset_columns": "恢复默认",
+        "page_size": "每页",
+        "result_range": "第 {start}–{end} 条，共 {total} 条",
+        "details": "详情",
+        "detail_eyebrow": "记录档案",
+        "close": "关闭",
+        "field_count": "{n} 个字段",
+        "yes": "是",
+        "no": "否"
       }
     }
   }

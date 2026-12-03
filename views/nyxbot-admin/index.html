@@ -20,6 +20,8 @@
     <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></symbol>
+    <symbol id="i-orbit" viewBox="0 0 24 24"><path d="m12 2 7 10-7 10L5 12Z"/><path d="m2 12 10-5 10 5-10 5Z"/></symbol>
     <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
     <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
   </svg>
@@ -29,9 +31,9 @@
     <aside class="sidebar" id="sidebar" aria-label="数据模型导航">
       <header class="sidebar-head">
         <div class="sidebar-brand">
-          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-mark" aria-hidden="true"><svg class="ico"><use href="#i-orbit"/></svg></span>
           <div class="brand-text">
-            <b data-i18n="sidebar.title">NyxBot 数据管理</b>
+            <b>NYX<span class="brand-accent">BOT</span></b>
             <span id="sidebar-subtitle">数据管理中心</span>
           </div>
           <button class="btn drawer-close" data-size="icon" data-variant="ghost" id="drawer-close" type="button" aria-label="收起模型列表" data-i18n-aria="sidebar.close">
@@ -47,7 +49,7 @@
         </div>
       </div>
 
-      <nav class="model-list" id="model-list" aria-label="数据模型列表">
+      <nav class="model-list" id="model-list" aria-label="数据模型列表" data-i18n-aria="sidebar.title">
         <div class="model-state" id="model-state">
           <span class="spinner"></span> 正在加载模型列表…
         </div>
@@ -72,6 +74,7 @@
           <svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg>
         </button>
         <div class="head-main">
+          <div class="archive-label"><span class="signal-mark" aria-hidden="true"></span><span data-i18n="workspace.eyebrow"></span></div>
           <p class="crumb"><span id="crumb-root" data-i18n="crumb.root">后台数据管理</span> <span class="crumb-sep" aria-hidden="true">/</span> <b id="crumb-model">—</b></p>
           <div class="head-line">
             <h2 id="current-model-title">正在载入…</h2>
@@ -105,7 +108,14 @@
         </div>
       </header>
 
+      <nav class="quick-access" id="quick-access" data-i18n-aria="workspace.quick_access">
+        <span class="section-label" data-i18n="workspace.quick_access"></span>
+        <div id="quick-models" class="quick-models"></div>
+      </nav>
+
       <div class="admin-toolbar" id="searchbar">
+        <div class="search-block">
+        <label class="section-label" for="data-search" data-i18n="workspace.search_label"></label>
         <div class="input-wrap search">
           <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
           <input class="input has-action" id="data-search" type="search" placeholder="在当前模型内搜索，回车确认…" autocomplete="off" aria-label="在当前模型内搜索" disabled />
@@ -114,6 +124,28 @@
           </button>
         </div>
         <span class="hint" id="search-hint">支持按名称等可搜索字段过滤</span>
+        </div>
+        <div class="search-shortcut" aria-hidden="true"><kbd>/</kbd><span data-i18n="workspace.search_shortcut"></span></div>
+      </div>
+
+      <div class="table-tools" id="table-tools">
+        <span id="result-range" class="hint" role="status"></span>
+        <div class="table-options">
+          <details class="column-picker" id="column-picker">
+            <summary class="btn"><svg class="ico" aria-hidden="true"><use href="#i-columns"/></svg><span data-i18n="workspace.columns"></span></summary>
+            <div class="column-panel">
+              <div class="column-panel-head"><b data-i18n="workspace.columns"></b><button id="columns-reset" type="button" data-i18n="workspace.reset_columns"></button></div>
+              <div id="column-options"></div>
+            </div>
+          </details>
+          <fieldset class="page-size-control">
+            <legend class="sr-only" data-i18n="workspace.page_size"></legend>
+            <span class="hint" aria-hidden="true" data-i18n="workspace.page_size"></span>
+            <label class="choice"><input type="radio" name="page-size" value="20" checked/><span>20</span></label>
+            <label class="choice"><input type="radio" name="page-size" value="50"/><span>50</span></label>
+            <label class="choice"><input type="radio" name="page-size" value="100"/><span>100</span></label>
+          </fieldset>
+        </div>
       </div>
 
       <!-- 全局提示条：加载失败 / 需重载等 -->
@@ -150,6 +182,18 @@
   </div>
 
   <!-- 新增 / 编辑 -->
+  <!-- 记录详情：完整字段，不截断 / Record details: complete, untruncated fields. -->
+  <div class="overlay detail-overlay" id="detail-overlay" hidden>
+    <div class="dialog detail-drawer" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <header class="dialog-head">
+        <div><p class="section-label" data-i18n="workspace.detail_eyebrow"></p><h3 id="detail-title"></h3></div>
+        <button class="btn" data-size="icon" data-variant="ghost" id="detail-close" type="button" data-i18n-aria="workspace.close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dialog-body"><p class="detail-subtitle" id="detail-subtitle"></p><dl id="detail-fields"></dl></div>
+      <footer class="dialog-foot"><button class="btn" id="detail-dismiss" type="button" data-i18n="workspace.close"></button><button class="btn" data-variant="primary" id="detail-edit" type="button" data-i18n="modal.edit_btn"></button></footer>
+    </div>
+  </div>
+
   <div class="overlay" id="modal-overlay" hidden>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <header class="dialog-head">
