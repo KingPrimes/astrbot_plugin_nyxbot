@@ -17,6 +17,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..wenum.mission_type import MissionTypeEnum
 from . import card_frame as frame
 from . import components as C
 from .card_size import CardSpec, CustomBlock, measure_card_size
@@ -83,11 +84,12 @@ def _build_row(alert: Alert, theme) -> _AlertRow:
     node = (info.location if info and info.location else "") or "未知节点"
 
     mission_type = info.mission_type if info is not None else None
-    if mission_type is not None:
+    if isinstance(mission_type, MissionTypeEnum):
         mission = mission_type.display_name
         mission_color = semantic_color(mission_type.color, theme, palette.text_muted)
     else:
-        mission, mission_color = "未知任务", palette.text_muted
+        mission = "未知任务" if mission_type is None else mission_type
+        mission_color = palette.text_muted
 
     faction = info.faction if info is not None else None
     icon = getattr(faction, "icon", "") or ""

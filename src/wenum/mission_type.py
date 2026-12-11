@@ -8,10 +8,9 @@ mode="json" 序列化输出 "MT_SURVIVAL" 而非 ["生存", 2, "#CDA241"]。
 """
 from __future__ import annotations
 
-from enum import StrEnum, unique
+from enum import StrEnum
 
 
-@unique
 class MissionTypeEnum(StrEnum):
     """任务类型枚举 — value = 成员名称字符串"""
 
@@ -44,10 +43,12 @@ class MissionTypeEnum(StrEnum):
     MT_VOID_ARMAGEDDON = ("MT_VOID_ARMAGEDDON", "虚空决战", 36, "#00B894")
     MT_ALCHEMY = ("MT_ALCHEMY", "元素转换", 38, "#E84393")
     MT_CAMBIRE = ("MT_CAMBIRE", "异化区", 39, "#FD79A8")
-    MT_LEGACYTE_HARVEST = ("MT_LEGACYTE_HARVEST", "传承种收割", 40, "#E67EE2")
+    MT_ENDLESS_CAPTURE = ("MT_ENDLESS_CAPTURE", "传承种收割", 40, "#E67EE2")
+    MT_LEGACYTE_HARVEST = MT_ENDLESS_CAPTURE
     MT_SHRINE_DEFENSE = ("MT_SHRINE_DEFENSE", "祈运坛防御", 41, "#E74C3C")
     MT_FACEOFF = ("MT_FACEOFF", "对战", 42, "#F39C12")
     MT_CORRUPTION = ("MT_CORRUPTION", "腐化", 43, "#E17055")
+    MT_CONVOY_DEFENSE = ("MT_CONVOY_DEFENSE", "车队护送", 48, "#FF9FF3")
     MT_SKIRMISH = ("MT_SKIRMISH", "前哨战", 60, "#9B59B6")
     MT_VOLATILE = ("MT_VOLATILE", "爆发", 61, "#3498DB")
     MT_ORPHEUS = ("MT_ORPHEUS", "奧菲斯", 62, "#000000")
@@ -78,6 +79,11 @@ class MissionTypeEnum(StrEnum):
         return self._color # type: ignore
 
     @classmethod
+    def _missing_(cls, value: object) -> MissionTypeEnum | None:
+        """识别以别名保存的旧任务代码 / Resolve saved mission codes that use an alias."""
+        return cls.__members__.get(value) if isinstance(value, str) else None
+
+    @classmethod
     def ordered_values(cls) -> list[MissionTypeEnum]:
-        """按 order 排序返回所有枚举成员"""
+        """按 order 排序返回正式成员 / Return canonical members sorted by order."""
         return sorted(cls, key=lambda m: m.order)

@@ -38,7 +38,7 @@ class DuvalierCycle:
     def __init__(self, choices: list[EndlessXpChoices] | None = None) -> None:
         """
         Args:
-            choices: 当前循环可选内容列表，从 WorldState.endless_xp_choices 获取
+            choices: 当前轮换奖励 / Active reward choices.
         """
         self.choices: list[EndlessXpChoices] | None = choices
 

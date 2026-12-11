@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from ..wenum.mission_type import MissionTypeEnum
 from . import card_frame as frame
 from . import components as C
 from .card_size import CardSpec, KvBlock, TableBlock, measure_card_size
@@ -59,12 +60,12 @@ def render_lite_sortie_card(
     mission_rows: list[list[tuple]] = []
     for mission in missions:
         mission_type = mission.mission_type
-        mission_text = mission_type.display_name if mission_type else "未知任务"
-        color = (
-            adapt_color(renderer.resolve_mission_type_color(mission_type), theme)
-            if mission_type
-            else palette.text_muted
-        )
+        if isinstance(mission_type, MissionTypeEnum):
+            mission_text = mission_type.display_name
+            color = adapt_color(renderer.resolve_mission_type_color(mission_type), theme)
+        else:
+            mission_text = "未知任务" if mission_type is None else mission_type
+            color = palette.text_muted
         mission_rows.append([(mission_text, color), (mission.node or "未知节点", None)])
     if not mission_rows:
         mission_rows = [[("暂无任务信息", palette.text_muted), ("—", palette.text_dim)]]

@@ -2,7 +2,7 @@
 Mission Model / 任务详情模型
 
 对应 Java: Mission.java
-不继承 BastWorldState，包含 missionType（MissionTypeEnum）和 node。
+不继承 BastWorldState，包含 missionType（已知枚举或原始字符串 / known enum or raw string）和 node。
 """
 from __future__ import annotations
 
@@ -19,6 +19,6 @@ class Mission(BaseModelWithAlias):
     用于 LiteSortie（执刑官猎杀）的 missions 列表。
     """
 
-    mission_type: MissionTypeEnum | None = Field(default=None, alias="missionType")
+    mission_type: MissionTypeEnum | str | None = Field(default=None, alias="missionType", union_mode="left_to_right")
     node: str | None = Field(default=None, alias="node")
 

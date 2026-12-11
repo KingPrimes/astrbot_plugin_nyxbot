@@ -55,6 +55,6 @@ class MissionSubscribeUserCheckType(Model):
         """检查是否匹配给定的条件"""
         return (
             self.subscribe == sub_type.en_name
-            and (mission_type is None or self.mission_type_enum == mission_type.name)
+            and (mission_type is None or self.mission_type_enum_value is mission_type)
             and (tier is None or self.tier_num == tier)
         )

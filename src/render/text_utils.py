@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from PIL import ImageDraw, ImageFont
 
 from .graphics_utils import draw_rounded_rect
+from .inline_icons import draw_text, get_text_bbox, iter_text_units
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -62,7 +63,7 @@ def calc_center_x(
     """
     if not text:
         return 0
-    bbox = draw.textbbox((0, 0), text, font=font)
+    bbox = get_text_bbox(draw, text, font)
     text_width = int(bbox[2] - bbox[0])
     return (canvas_width - text_width) // 2 + x_offset
 
@@ -97,7 +98,7 @@ def calc_center_xy(
 
     x = calc_center_x(draw, text, canvas_width, font, x_offset)
 
-    bbox = draw.textbbox((0, 0), text, font=font)
+    bbox = get_text_bbox(draw, text, font)
     text_height = int(bbox[3] - bbox[1])
     y = (canvas_height - text_height) // 2 + y_offset
 
@@ -147,7 +148,7 @@ def get_text_width(
     Returns:
         文本宽度（像素）。
     """
-    bbox = draw.textbbox((0, 0), text, font=font)
+    bbox = get_text_bbox(draw, text, font)
     return int(bbox[2] - bbox[0])
 
 
@@ -181,14 +182,14 @@ def wrap_text(
     lines: list[str] = []
     current_line = ""
 
-    for ch in text:
-        test_line = current_line + ch
+    for unit in iter_text_units(text):
+        test_line = current_line + unit
         if get_text_width(draw, test_line, font) <= max_width:
             current_line = test_line
         else:
             if current_line:
                 lines.append(current_line)
-            current_line = ch
+            current_line = unit
 
     if current_line:
         lines.append(current_line)
@@ -312,7 +313,7 @@ def draw_text_with_background(
     if not text:
         return
 
-    bbox = draw.textbbox((0, 0), text, font=font)
+    bbox = get_text_bbox(draw, text, font)
     text_width = int(bbox[2] - bbox[0])
     text_height = int(bbox[3] - bbox[1])
     # 文本基线偏移
@@ -343,7 +344,7 @@ def draw_text_with_background(
         )
 
     # 3. 绘制文字
-    draw.text((x, y), text, fill=text_color, font=font)
+    draw_text(draw, text, x, y, fill=text_color, font=font)
 
 
 def draw_text_with_shadow(
@@ -376,15 +377,13 @@ def draw_text_with_shadow(
         return
 
     # 1. 先画阴影
-    draw.text(
-        (x + shadow_offset_x, y + shadow_offset_y),
-        text,
-        fill=shadow_color,
-        font=font,
+    draw_text(
+        draw, text, x + shadow_offset_x, y + shadow_offset_y,
+        fill=shadow_color, font=font, color_icons=False,
     )
 
     # 2. 再画文字
-    draw.text((x, y), text, fill=text_color, font=font)
+    draw_text(draw, text, x, y, fill=text_color, font=font)
 
 
 # ============================================================================
@@ -526,7 +525,7 @@ def draw_advanced_text(
                 shadow_offset_x, shadow_offset_y,
             )
         else:
-            draw.text((line_x, current_y), line, fill=text_color, font=font)
+            draw_text(draw, line, line_x, current_y, fill=text_color, font=font)
 
         current_y += line_height + line_spacing
 

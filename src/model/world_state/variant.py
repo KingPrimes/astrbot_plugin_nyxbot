@@ -21,7 +21,7 @@ class Variant(BaseModelWithAlias):
     用于 Sortie.variants 列表。
     """
 
-    mission_type: MissionTypeEnum | None = Field(default=None, alias="missionType")
+    mission_type: MissionTypeEnum | str | None = Field(default=None, alias="missionType", union_mode="left_to_right")
     modifier_type: ModifierTypeEnum | None = Field(default=None, alias="modifierType")
     node: str | None = Field(default=None, alias="node")
     tileset: str | None = Field(default=None, alias="tileset")

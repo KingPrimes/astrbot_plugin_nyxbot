@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..wenum.mission_type import MissionTypeEnum
 from . import card_frame as frame
 from . import components as C
 from .card_size import CardSpec, TableBlock, measure_card_size
@@ -46,12 +47,12 @@ def render_sortie_card(renderer: CardRenderer, sortie: Sortie) -> Image.Image:
     rows: list[list[tuple]] = []
     for variant in variants:
         mission_type = variant.mission_type
-        mission_text = mission_type.display_name if mission_type else "未知任务"
-        color = (
-            adapt_color(renderer.resolve_mission_type_color(mission_type), theme)
-            if mission_type
-            else palette.text_muted
-        )
+        if isinstance(mission_type, MissionTypeEnum):
+            mission_text = mission_type.display_name
+            color = adapt_color(renderer.resolve_mission_type_color(mission_type), theme)
+        else:
+            mission_text = "未知任务" if mission_type is None else mission_type
+            color = palette.text_muted
         node = variant.node or "未知节点"
         modifier = variant.modifier_type or "无"
         rows.append(

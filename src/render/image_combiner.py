@@ -25,6 +25,7 @@ from .graphics_utils import (
     create_rounded_image,
     draw_rounded_rect,
 )
+from .inline_icons import draw_text
 from .text_utils import (
     TextAlign,
     calc_center_x,
@@ -308,12 +309,7 @@ class ImageCombiner:
         """
         if not text:
             return self
-        self._draw.text(
-            (x, y),
-            text,
-            fill=self._current_color,
-            font=self.current_font,
-        )
+        draw_text(self._draw, text, x, y, fill=self._current_color, font=self.current_font)
         return self
 
     def add_centered_text(self, text: str, y: int, x_offset: int = 0) -> ImageCombiner:

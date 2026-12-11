@@ -31,6 +31,7 @@ from .design import (
     icon_font,
 )
 from .image_combiner import ImageCombiner
+from .inline_icons import iter_text_units
 from .text_utils import get_text_width
 
 # 离屏测量画布：只用来量字宽，与真正绘制共用同一套度量，避免量出来和画出来差几像素
@@ -197,10 +198,10 @@ def fit_text(text: str, max_width: int, text_font: FontLike) -> str:
     ellipsis = "…"
     limit = max_width - measure(ellipsis, text_font)
     out = ""
-    for char in text:
-        if measure(out + char, text_font) > limit:
+    for unit in iter_text_units(text):
+        if measure(out + unit, text_font) > limit:
             break
-        out += char
+        out += unit
     return out + ellipsis
 
 
@@ -243,13 +244,14 @@ def wrap_lines(
 
         # 单词本身超宽（中文长串）→ 逐字断行
         piece = ""
-        for char in word:
+        for unit in iter_text_units(word):
             limit = max_width if not lines else max_width - indent
-            if measure(piece + char, text_font) <= limit:
-                piece += char
+            if measure(piece + unit, text_font) <= limit:
+                piece += unit
             else:
-                lines.append(piece)
-                piece = char
+                if piece:
+                    lines.append(piece)
+                piece = unit
         current = piece
 
     if current:

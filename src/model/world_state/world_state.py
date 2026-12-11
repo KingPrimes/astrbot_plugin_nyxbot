@@ -189,8 +189,21 @@ class WorldState(BaseModelWithAlias):
 
     @property
     def duvalier_cycle(self) -> DuvalierCycle:
-        """双衍王境情绪循环 / Duviri Mood Cycle"""
-        return DuvalierCycle(self.endless_xp_choices)
+        """双衍王境情绪和当前奖励 / Duviri mood and active rewards."""
+        now_ms = int(time.time() * 1000)
+        choices = next(
+            (
+                entry.category_choices
+                for entry in self.endless_xp_schedule
+                if entry.category_choices
+                and entry.activation is not None
+                and entry.expiry is not None
+                and entry.activation.time_millis <= now_ms < entry.expiry.time_millis
+            ),
+            self.endless_xp_choices,
+        )
+        # 复制奖励以保护缓存原文 / Copy rewards so translation preserves the cached source.
+        return DuvalierCycle([choice.model_copy(deep=True) for choice in choices])
 
     @property
     def zariman_cycle(self) -> ZarimanCycle:

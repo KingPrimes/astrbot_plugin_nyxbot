@@ -26,6 +26,7 @@ from ..wenum.faction import FactionEnum
 from ..wenum.mission_type import MissionTypeEnum
 from .draw_constant import ThemeColor, hex_to_rgb
 from .font_manager import FontManager
+from .inline_icons import draw_text, get_text_bbox
 
 
 class CardRenderer:
@@ -64,11 +65,11 @@ class CardRenderer:
             cls._FACTION_LOOKUP[fe.display_name.lower()] = (fe.icon, rgb)
             cls._FACTION_LOOKUP[fe.name.lower()] = (fe.icon, rgb)
             cls._FACTION_LOOKUP[fe.name.removeprefix("FC_").lower()] = (fe.icon, rgb)
-        for mt in MissionTypeEnum:
+        for name, mt in MissionTypeEnum.__members__.items():
             rgb = hex_to_rgb(mt.color, fallback=ThemeColor.TEXT_MUTED)
             cls._MISSION_TYPE_LOOKUP[mt.display_name] = rgb
-            cls._MISSION_TYPE_LOOKUP[mt.name.lower()] = rgb
-            cls._MISSION_TYPE_LOOKUP[mt.name.removeprefix("MT_").lower().replace("_", " ")] = rgb
+            cls._MISSION_TYPE_LOOKUP[name.lower()] = rgb
+            cls._MISSION_TYPE_LOOKUP[name.removeprefix("MT_").lower().replace("_", " ")] = rgb
 
     def __init__(self, font_path: str | None = None):
         """初始化渲染器，加载字体。
@@ -181,10 +182,10 @@ class CardRenderer:
         except Exception:
             font = ImageFont.load_default()
 
-        bbox = draw.textbbox((0, 0), text, font=font)
+        bbox = get_text_bbox(draw, text, font)
         text_w = int(bbox[2] - bbox[0])
         text_h = int(bbox[3] - bbox[1])
         x = (width - text_w) // 2
         y = (height - text_h) // 2
-        draw.text((x, y), text, fill=ThemeColor.TEXT_PRIMARY, font=font)
+        draw_text(draw, text, x, y, fill=ThemeColor.TEXT_PRIMARY, font=font)
         return img

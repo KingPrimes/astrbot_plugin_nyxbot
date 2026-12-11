@@ -1,11 +1,7 @@
 """科研（深层科研 / 时光科研）卡片渲染器。
 
-真实数据里 Conquest.missions/difficulties 都是原始 dict（游戏内部专属
-枚举代码），没有整体强类型化。faction/missionType 复用项目已有的
-FactionEnum/MissionTypeEnum（已覆盖 FC_MITW=墙中人、FC_TECHROT=科腐者、
-FC_SCALDRA=炽蛇军、MT_ALCHEMY=元素转换 等），未命中的值安全回退原始代码；
-difficulties[].deviation/risks、顶层 Variables 没有可靠的完整中文译名
-来源，用 split_camel_case 做驼峰转空格展示，不强行翻译。
+阵营和任务类型复用项目枚举，变量、偏差和风险按游戏简中词条展示。
+Faction and mission types use the shared enums. Variables, deviations and risks use game labels.
 
 版式：每条 Conquest（深层/时光，0~2 条）各占一个区块——小标题 + 剩余时间
 + 整体变量 + 3 个任务（任务类型/阵营 + 普通/钢铁两档 deviation+risks）。
@@ -17,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from . import card_frame as frame
 from . import components as C
 from .card_size import CardSpec, CustomBlock, measure_card_size
+from .conquest_labels import DEVIATION_NAMES, RISK_NAMES, VARIABLE_NAMES
 from .design import FONT, SPACE, font
 from .theme import current_theme
 from ..util.string_utils import split_camel_case
@@ -45,22 +42,23 @@ def _safe_display(enum_cls: type, code: str | None) -> str:
         return code
 
 
-def _format_tokens(values: list[str]) -> str:
-    """多个驼峰代号格式化后用顿号连接；空列表返回"无"。"""
+def _format_tokens(values: list[str], names: dict[str, str]) -> str:
+    """翻译并连接多个代号 / Localize codes and join them for display."""
     if not values:
         return "无"
-    return "、".join(split_camel_case(v) for v in values)
+    return "、".join(names.get(value) or split_camel_case(value) for value in values)
 
 
-def _mission_lines(mission: dict[str, Any], index: int) -> list[str]:
-    """把一个 Mission dict 格式化为若干行文本。"""
+def _mission_lines(mission: dict[str, Any], index: int, deviation_names: dict[str, str]) -> list[str]:
+    """格式化任务和难度词条 / Format the mission and its difficulty modifiers."""
     faction = _safe_display(FactionEnum, mission.get("faction"))
     mission_type = _safe_display(MissionTypeEnum, mission.get("missionType"))
     lines = [f"任务{index}：{mission_type}（{faction}）"]
     for diff in mission.get("difficulties") or []:
         diff_name = _DIFFICULTY_NAMES.get(diff.get("type"), diff.get("type") or "未知")
-        deviation = split_camel_case(diff.get("deviation") or "") or "无"
-        risks = _format_tokens(diff.get("risks") or [])
+        deviation_code = diff.get("deviation") or ""
+        deviation = deviation_names.get(deviation_code) or split_camel_case(deviation_code) or "无"
+        risks = _format_tokens(diff.get("risks") or [], RISK_NAMES)
         lines.append(f"　{diff_name}：{deviation}｜风险：{risks}")
     return lines
 
@@ -70,9 +68,10 @@ def _conquest_lines(conquest: Conquest) -> list[str]:
     type_name = _TYPE_NAMES.get(conquest.type, conquest.type or "未知")
     time_left = conquest.time_left or "未知"
     lines = [f"【{type_name}】剩余 {time_left}"]
-    lines.append(f"变量：{_format_tokens(list(conquest.variables))}")
+    lines.append(f"变量：{_format_tokens(conquest.variables, VARIABLE_NAMES)}")
+    deviation_names = DEVIATION_NAMES.get(conquest.type or "", {})
     for i, mission in enumerate(conquest.missions, start=1):
-        lines.extend(_mission_lines(mission, i))
+        lines.extend(_mission_lines(mission, i, deviation_names))
     return lines
 
 

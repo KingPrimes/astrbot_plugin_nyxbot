@@ -50,7 +50,9 @@ class Alert(BastWorldState):
         max_enemy_level: int | None = Field(default=None, alias="maxEnemyLevel")
         max_wave_num: int | None = Field(default=None, alias="maxWaveNum")
         min_enemy_level: int | None = Field(default=None, alias="minEnemyLevel")
-        mission_type: MissionTypeEnum | None = Field(default=None, alias="missionType")
+        mission_type: MissionTypeEnum | str | None = Field(
+            default=None, alias="missionType", union_mode="left_to_right"
+        )
         seed: int | None = Field(default=None, alias="seed")
         mission_reward: Alert.MissionInfoReward | None = Field(default=None, alias="missionReward")
         quest_req: str | None = Field(default=None, alias="questReq")

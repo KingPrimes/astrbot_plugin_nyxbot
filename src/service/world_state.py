@@ -61,6 +61,7 @@ from ..util.data_path import get_public_data_path
 from ..util.query_diagnostics import report_query_issue
 from ..util.string_utils import get_last_three_segments, split_camel_case
 from ..wenum.fissure_type import FissureTypeEnum
+from ..wenum.mission_type import MissionTypeEnum
 
 _MARKUP_RE = re.compile(r"<[^<>]*>")
 
@@ -504,7 +505,8 @@ class WorldStateService:
 
         Returns:
             list[ActiveMission]
-            所有类型统一返回 ActiveMission，node/faction/mission_type 已从 Nodes 表覆盖。
+            所有类型统一返回 ActiveMission，未知任务类型保留接口原文。
+            All fissure types return ActiveMission and keep unrecognized mission codes from the API.
         """
         ws = await cls._get_cached()
         if ws is None:
@@ -549,7 +551,8 @@ class WorldStateService:
                 else:
                     m.node = node.name
                 m.faction = node.faction
-                m.mission_type = node.mission_type
+                if m.mission_type is None or isinstance(m.mission_type, MissionTypeEnum):
+                    m.mission_type = node.mission_type
 
         # 按 modifier 排序
         return sorted(missions, key=lambda m: m.modifier.name if m.modifier else "")
@@ -1272,8 +1275,8 @@ class WorldStateService:
     async def get_conquests(cls) -> list[Conquest]:
         """获取当前科研（深层科研 + 时光科研）排期。
 
-        不做翻译：missionType/faction/deviation/risks 都是游戏内部专属
-        枚举代码，没有可靠的完整中文译名来源，卡片按原始代码展示。
+        保留接口的机制代号，由卡片使用游戏译名。
+        Preserve the API identifiers for localization in the card renderer.
 
         Returns:
             Conquest 模型列表（通常 0~2 条，type 字段区分

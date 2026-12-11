@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..wenum.mission_type import MissionTypeEnum
 from . import card_frame as frame
 from . import components as C
 from .card_size import CardSpec, CustomBlock, measure_card_size
@@ -97,11 +98,12 @@ def _build_row(mission: ActiveMission, theme) -> _FissureRow:
     time_color = _time_color(time_left, palette) if time_left != "未知" else palette.text_muted
 
     mission_type = mission.mission_type
-    if mission_type is not None:
+    if isinstance(mission_type, MissionTypeEnum):
         mission_name = mission_type.display_name
         mission_color = semantic_color(mission_type.color, theme, palette.text_muted)
     else:
-        mission_name, mission_color = "未知任务", palette.text_muted
+        mission_name = "未知任务" if mission_type is None else mission_type
+        mission_color = palette.text_muted
 
     faction = mission.faction
     icon = getattr(faction, "icon", "") or ""
